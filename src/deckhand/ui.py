@@ -173,11 +173,15 @@ def is_terminal(stream):
         return False
     if sys.platform != "win32":
         return True
+    try:
+        fd = stream.fileno()
+    except (AttributeError, OSError, ValueError):
+        return True  # no OS handle to ask about (an in-memory stream): its isatty() answer stands
     try:  # pragma: no cover - Windows only
         import ctypes
         import msvcrt
         from ctypes import wintypes
-        handle = msvcrt.get_osfhandle(stream.fileno())
+        handle = msvcrt.get_osfhandle(fd)
         mode = wintypes.DWORD()
         return bool(ctypes.windll.kernel32.GetConsoleMode(wintypes.HANDLE(handle), ctypes.byref(mode)))
     except (AttributeError, OSError, ValueError):
