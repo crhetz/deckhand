@@ -109,11 +109,13 @@
         if (-not (Test-Path $env:DECKHAND_TEAM)) { Fail "Team settings file $env:DECKHAND_TEAM is not there." }
         $loginArgs += @('--from', (Resolve-Path $env:DECKHAND_TEAM).Path)
     }
-    if (Ask "  Start the step-by-step setup (deckhand $($loginArgs -join ' ')) now?") {
+    if (Ask "  Set up deckhand now (Fleet URL, API token, then what's missing)?") {
         & $bin @loginArgs
     } else {
-        Write-Host "  Later, in a new PowerShell window:  deckhand $($loginArgs -join ' ')"
+        Write-Host "  Later:  deckhand $($loginArgs -join ' ')"
     }
+    # pipx put deckhand on your user PATH; this refreshes it for this window too.
+    Update-Path
     Write-Host ""
     Write-Host "Done. Update any time with:  git -C `"$dir`" pull" -ForegroundColor Green
 }

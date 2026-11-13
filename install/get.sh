@@ -74,9 +74,15 @@ if [ -n "${DECKHAND_TEAM:-}" ]; then
   [ -f "$DECKHAND_TEAM" ] || die "Team settings file $DECKHAND_TEAM is not there."
   login+=(--from "$(cd "$(dirname "$DECKHAND_TEAM")" && pwd)/$(basename "$DECKHAND_TEAM")")
 fi
-if ask "  Start the step-by-step setup (deckhand ${login[*]}) now?"; then
+if ask "  Set up deckhand now (Fleet URL, API token, then what's missing)?"; then
   "$bin" "${login[@]}" <"$TTY" || true
 else
-  echo "  Later, in a new terminal:  deckhand ${login[*]}"
+  echo "  Later:  deckhand ${login[*]}"
 fi
 printf '\nDone. Update any time with:  git -C "%s" pull\n' "$dir"
+# pipx put deckhand on the PATH of new terminal windows. This window still has the old PATH,
+# so start a fresh login shell here (it reads the new PATH and tab completion).
+if ! command -v deckhand >/dev/null && [ "$TTY" = /dev/tty ]; then
+  printf 'Starting a fresh %s here so deckhand works in this window.\n' "$(basename "${SHELL:-zsh}")"
+  exec "${SHELL:-/bin/zsh}" -l <"$TTY"
+fi

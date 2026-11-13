@@ -22,7 +22,7 @@
 | `deckhand diag <host> <name>` | Run a diagnostic script from your diag folder |
 | `deckhand scripts`, `deckhand labels` | List scripts and labels |
 | `deckhand ship`, `push`, `preflight`, `check`, `sync`, `tidy`, `upload` | Work with your gitops repo |
-| `deckhand login` (or `setup`) | Step-by-step setup: Fleet URL, token, then optional extras |
+| `deckhand login` (or `setup`) | Step-by-step setup: Fleet URL, token, then only what's missing |
 | `deckhand doctor`, `completion`, `version` | Checks and shell completion |
 
 `deckhand help <command>` shows the options and examples for each one.
@@ -86,7 +86,7 @@ It walks you through setup one step at a time:
 1. **Your Fleet URL.** Paste the address you open Fleet at; deckhand checks that a Fleet server answers there.
 2. **Your API token** (Fleet > avatar > My account > Get API token). It's checked with Fleet before anything is saved.
 
-Then it asks `[y/N]` to continue with the optional part: your default fleet (picked from a list), the browser for links, your gitops repo (it offers to clone it), a logo for `deckhand dex`, and optional tools (git, gh, PowerShell). Each tool is installed only after its own `[y/N]`, and gh can sign you in to GitHub in your chosen browser.
+Then it shows where things stand, one line each: default fleet, browser, gitops repo, `deckhand dex` logo and tools (git, gh, PowerShell). One `[y/N]` sets up only what's missing: the fleet is picked from a list, the repo can be cloned, and each tool is installed only after its own `[y/N]` (gh can sign you in to GitHub in your chosen browser). With nothing missing, it asks whether to change any of them.
 
 Run `deckhand login` again any time to change an answer; Enter keeps what you have. `deckhand login --token-only` only replaces the token, and `deckhand doctor` checks everything.
 

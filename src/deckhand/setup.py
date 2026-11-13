@@ -1,8 +1,8 @@
 """deckhand login: step-by-step setup.
 
 Required steps: the Fleet URL, then the API token (checked with Fleet before anything is saved).
-Then an optional, guided part (y/N to start it): default fleet, browser, gitops repo, logo, and
-optional tools (git, gh, PowerShell) with a y/N before anything is installed.
+Then a short summary of where things stand, and one y/N to set up only what is missing:
+default fleet, gitops repo, logo, optional tools (git, gh, PowerShell; each install asks first).
 
 A team settings file (--from) supplies suggested answers: Enter accepts them, and settings that
 are not asked about (branch_prefix, check_script, ...) are copied in as they are.
@@ -381,29 +381,67 @@ class Setup:
             self.save(fleet_url=url)
         else:
             self.cfg = dataclasses.replace(self.cfg, fleet_url=url)
-        if extra:
+        if extra:  # shown above as "<name> edition loaded"
             self.save(**extra)
-            u.info("From %s: %s" % (self.team_file, ", ".join("%s = %s" % kv for kv in sorted(extra.items()))))
         self.app.cfg = self.cfg
         self.app.fleet = Fleet(self.cfg, u, token=self.tok)
+        # A team file's answers were shown as loaded, so they count, unless you set your own.
+        keep = {k: self.team[k] for k in ("default_fleet", "browser", "repo", "logo")
+                if self.team.get(k) and self.cfg.source.get(k, "default") == "default"}
+        if keep:
+            self.save(**keep)
         u.ok("Saved to %s. deckhand is ready to use." % self.path)
-        u._e("")
-        if u.confirm("Continue with the optional setup (default fleet, browser, gitops repo, logo, tools)?"):
-            self.default_fleet()
-            self.pick_browser()
-            self.gitops_repo()
-            self.pick_logo()
-            self.tools()
+        todo = self.summary()
+        if todo:
+            q = "Set up %s now?" % ", ".join(name for name, _ in todo)
+        else:  # everything is set: offer every step, with your answers as the defaults
+            q = "Change any of these now?"
+            todo = [("", f) for f in (self.default_fleet, self.pick_browser, self.gitops_repo, self.pick_logo, self.tools)]
+        if u.confirm(q):
+            for _, step in todo:
+                step()
             u._e("")
             u.ok("Setup done.")
         else:
-            # The team file's answers were shown as loaded, so they count: take each one you
-            # haven't set yourself (your own settings stay as they are).
-            keep = {k: self.team[k] for k in ("default_fleet", "browser", "repo", "logo")
-                    if self.team.get(k) and self.cfg.source.get(k, "default") == "default"}
-            if keep:
-                self.save(**keep)
-                u.info("From %s: %s" % (self.team_file, ", ".join("%s = %s" % kv for kv in sorted(keep.items()))))
-            u.info("Skipped the rest. Run deckhand login again any time to change these.")
-        u.hint("Check everything with:  deckhand doctor")
+            u.info("Skipped. Run deckhand login again any time.")
+        u.hint("Try:  deckhand doctor  %s  deckhand hosts  %s  deckhand dex" % (u.S["sep"], u.S["sep"]))
         return 0
+
+    def summary(self):
+        """Where things stand, one line each, and the steps still worth doing (name, step)."""
+        u, c = self.u, self.cfg
+        todo = []
+        u._e("")
+        u.check("ok", "Fleet", c.fleet_url)
+        if c.default_fleet:
+            u.check("ok", "Default fleet", c.default_fleet)
+        else:
+            u.check("skip", "Default fleet", "not set (commands then need --fleet)")
+            todo.append(("default fleet", self.default_fleet))
+        try:
+            browser.find(c.browser)
+            u.check("ok", "Browser", c.browser)
+        except browser.BrowserError as e:
+            u.check("warn", "Browser", str(e))
+            todo.append(("browser", self.pick_browser))
+        if c.source.get("repo", "default") != "default" or (Path(c.repo) / ".git").exists():
+            u.check("ok", "Gitops repo", c.repo)
+        else:
+            u.check("skip", "Gitops repo", "not set (only for ship, push, preflight, sync)")
+            todo.append(("gitops repo", self.gitops_repo))
+        if c.logo and c.logo != "none":
+            u.check("ok", "DEX logo", Path(c.logo).name)
+        else:
+            u.check("skip", "DEX logo", "none")
+            todo.append(("logo", self.pick_logo))
+        names = ["git", "gh"] + ([] if sys.platform == "win32" else ["pwsh"])
+        missing = [x for x in names if not shutil.which(x)]
+        signed_out = "gh" not in missing and self.run(["gh", "auth", "status"], capture_output=True) != 0
+        state = ["%s %s" % (x, u.S["skip"] if x in missing else u.S["ok"]) for x in names]
+        if missing or signed_out:
+            u.check("skip", "Tools", "  ".join(state) + ("  (gh not signed in)" if signed_out else ""))
+            todo.append(("tools", self.tools))
+        else:
+            u.check("ok", "Tools", "  ".join(state))
+        u._e("")
+        return todo

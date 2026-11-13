@@ -133,33 +133,45 @@ class SetupFlowTests(unittest.TestCase):
     def test_guided_part(self):
         logo = self.tmp / "logo.png"
         logo.write_bytes(b"\x89PNG")
-        answers = [self.fake.url, "y",   # url, continue with the optional part
+        answers = [self.fake.url, "y",   # url, set up what's missing
                    "2",                   # default fleet: Main
-                   "",                    # browser: keep Microsoft Edge
                    "n",                   # no gitops repo
                    "y", str(logo)]        # logo
         rc, out, ran = self.go(answers)
         self.assertEqual(rc, 0, out)
+        self.assertIn("Set up default fleet, gitops repo, logo now?", out)  # browser and tools are fine: not asked
         s = self.settings()
-        self.assertEqual((s["default_fleet"], s["browser"], s["logo"]), ("Main", "Microsoft Edge", str(logo)))
+        self.assertEqual((s["default_fleet"], s["logo"]), ("Main", str(logo)))
         self.assertNotIn("repo", s)
+        self.assertNotIn("browser", s)
         self.assertIn(["gh", "auth", "status"], ran)  # gh is "installed": only its sign-in is checked
         self.assertIn("Setup done", out)
 
+    def test_everything_set_offers_changes(self):
+        logo = self.tmp / "logo.png"
+        logo.write_bytes(b"\x89PNG")
+        (self.tmp / "repo" / ".git").mkdir(parents=True)
+        self.conf.write_text(json.dumps({"fleet_url": self.fake.url, "default_fleet": "Main", "logo": str(logo),
+                                         "repo": str(self.tmp / "repo")}))
+        rc, out, _ = self.go(["", "n"])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("Change any of these now?", out)
+        self.assertIn("Skipped. Run deckhand login again", out)
+
     def test_missing_tool_is_offered_and_installed_only_after_yes(self):
         with mock.patch.object(setup.shutil, "which", lambda exe: None if exe == "pwsh" else "/usr/bin/" + exe):
-            rc, out, ran = self.go([self.fake.url, "y", "", "", "n", "n", "y"])
+            rc, out, ran = self.go([self.fake.url, "y", "", "n", "n", "y"])
         self.assertEqual(rc, 0, out)
         self.assertIn(["brew", "install", "--cask", "powershell"], ran)
         with mock.patch.object(setup.shutil, "which", lambda exe: None if exe == "pwsh" else "/usr/bin/" + exe):
-            rc, out, ran = self.go([self.fake.url, "y", "", "", "n", "n", "n"])
+            rc, out, ran = self.go([self.fake.url, "y", "", "n", "n", "n"])
         self.assertNotIn(["brew", "install", "--cask", "powershell"], ran)
 
     def test_team_file_suggests_and_copies(self):
         team = self.tmp / "team.json"
         team.write_text(json.dumps({"fleet_url": self.fake.url, "default_fleet": "Pilot", "team_name": "Acme",
                                     "team_color": "#009CDE", "branch_prefix": "team/", "check_script": "ci/check.py"}))
-        rc, out, _ = self.go(["", "y", "", "", "n", "n"], team=team)   # Enter accepts every suggestion
+        rc, out, _ = self.go(["", "n"], team=team)   # Enter accepts the suggested URL; the team's answers are kept
         self.assertEqual(rc, 0, out)
         s = self.settings()
         self.assertEqual(s["fleet_url"], self.fake.url)
@@ -180,7 +192,7 @@ class SetupFlowTests(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         s = self.settings()
         self.assertEqual((s["default_fleet"], s["logo"], s["browser"]), ("Pilot", str(logo), "Safari"))
-        self.assertIn("Skipped the rest", out)
+        self.assertIn("Skipped. Run deckhand login again", out)
 
     def test_token_only_needs_a_url(self):
         rc, out, _ = self.go([], token_only=True)
