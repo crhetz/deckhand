@@ -76,15 +76,19 @@
     if (-not (Test-Path $installer)) { Fail "$installer is not there." "Is DECKHAND_REPO (and DECKHAND_SUBDIR) right?" }
 
     Say "3/4 Install"
-    powershell -NoProfile -ExecutionPolicy Bypass -File $installer
-    if ($LASTEXITCODE -ne 0) { Fail "The installer stopped (see above)." }
+    $env:DECKHAND_BIN_OUT = Join-Path $env:TEMP "deckhand-bin-$PID.txt"
+    try {
+        powershell -NoProfile -ExecutionPolicy Bypass -File $installer
+        if ($LASTEXITCODE -ne 0) { Fail "The installer stopped (see above)." }
+        $bin = (Get-Content -Raw $env:DECKHAND_BIN_OUT -ErrorAction SilentlyContinue)
+    } finally {
+        Remove-Item $env:DECKHAND_BIN_OUT -ErrorAction SilentlyContinue
+        Remove-Item Env:\DECKHAND_BIN_OUT
+    }
+    $bin = if ($bin) { $bin.Trim() } else { '' }
+    if (-not $bin -or -not (Test-Path $bin)) { Fail "The installer finished but did not say where deckhand is." "Open a new PowerShell window and run: deckhand login" }
 
     Say "4/4 Setup"
-    Update-Path
-    $py = if (Get-Command py -ErrorAction SilentlyContinue) { @('py', '-3') } else { @('python') }
-    $binDir = (& $py[0] @($py | Select-Object -Skip 1) -m pipx environment --value PIPX_BIN_DIR | Select-Object -Last 1)
-    $bin = if ($binDir) { Join-Path $binDir.Trim() 'deckhand.exe' } else { '' }
-    if (-not $bin -or -not (Test-Path $bin)) { Fail "deckhand was installed but can't be found from this window." "Open a new PowerShell window and run: deckhand login" }
     $loginArgs = @('login')
     if ($env:DECKHAND_TEAM) {
         if (-not (Test-Path $env:DECKHAND_TEAM)) { Fail "Team settings file $env:DECKHAND_TEAM is not there." }

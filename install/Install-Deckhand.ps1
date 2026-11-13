@@ -164,6 +164,8 @@ if ($profileText -like "*$line*") {
     Write-Host "  Skipped. Add it later with:  Add-Content `$PROFILE '$line'"
 }
 
+# get.ps1 runs this as its step 3 and says what comes next: it only needs to know where deckhand is.
+if ($env:DECKHAND_BIN_OUT) { Set-Content -Path $env:DECKHAND_BIN_OUT -Value $bin -Encoding utf8; exit 0 }
 Write-Host ""
 Write-Host "Done. Open a NEW terminal (so PATH updates), then:" -ForegroundColor Green
 Write-Host "  deckhand login      # paste your Fleet API token; saved in Credential Manager"

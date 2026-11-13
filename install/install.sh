@@ -5,9 +5,13 @@
 # 2. pipx:  python3 -m pip install --user pipx
 # 3. deckhand with the TUI:  pipx install --force "<source>[tui]"
 # 4. zsh tab completion in ~/.zfunc/_deckhand
+# get.sh runs this as its step 3 and sets DECKHAND_BIN_OUT: the steps then show as sub-steps,
+# the path of the installed deckhand is written to that file, and get.sh says what comes next.
 set -euo pipefail
-say() { printf '==> %s\n' "$*"; }
-die() { printf '  x  %s\n' "$*" >&2; exit 1; }
+nested="${DECKHAND_BIN_OUT:-}"
+step() { if [ -n "$nested" ]; then printf '  \033[36m-\033[0m %s\n' "$2"; else printf '\033[36m==>\033[0m %s %s\n' "$1" "$2"; fi; }
+ok() { printf '  \033[32mok\033[0m %s\n' "$*"; }
+die() { printf '  \033[31mx\033[0m  %s\n' "$*" >&2; exit 1; }
 
 src="${1:-}"
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -23,27 +27,29 @@ if [ -z "$src" ]; then
   [ -n "$src" ] || die "This script is not inside a deckhand folder. Pass one: bash install.sh <folder, wheel or git+https://...>"
 fi
 
-say "1/4 Python"
+step 1/4 "Python"
 command -v python3 >/dev/null || die "python3 not found: xcode-select --install"
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' || die "python3 is older than 3.9."
-printf '  ok %s\n' "$(python3 --version)"
+ok "$(python3 --version)"
 
-say "2/4 pipx"
+step 2/4 "pipx"
 python3 -m pipx --version >/dev/null 2>&1 || python3 -m pip install --user --upgrade pipx || die "pip could not install pipx"
 python3 -m pipx ensurepath >/dev/null
+ok "pipx $(python3 -m pipx --version)"
 
-say "3/4 deckhand (with the TUI)"
+step 3/4 "deckhand (with the TUI)"
 if [ -d "$src" ]; then spec="$src[tui]"
 else case "$src" in *.whl) spec="$src[tui]" ;; *) spec="deckhand[tui] @ $src" ;; esac; fi
 python3 -m pipx install --force $editable "$spec" || die "pipx could not install deckhand"
 bindir="$(python3 -m pipx environment --value PIPX_BIN_DIR 2>/dev/null | tail -n 1)"
 [ -x "$bindir/deckhand" ] || die "pipx finished but $bindir/deckhand is not there. Run: python3 -m pipx list"
-"$bindir/deckhand" --no-color version | sed -n 1p
+ok "$("$bindir/deckhand" --no-color version | sed -n 1p) at $bindir/deckhand"
 
-say "4/4 zsh tab completion"
+step 4/4 "zsh tab completion"
 mkdir -p "$HOME/.zfunc"
 "$bindir/deckhand" completion zsh > "$HOME/.zfunc/_deckhand"
 grep -q 'fpath=(~/.zfunc' "$HOME/.zshrc" 2>/dev/null || printf '\nfpath=(~/.zfunc $fpath)\nautoload -Uz compinit && compinit\n' >> "$HOME/.zshrc"
-printf '  ok ~/.zfunc/_deckhand\n'
+ok "~/.zfunc/_deckhand"
 
+if [ -n "$nested" ]; then printf '%s\n' "$bindir/deckhand" > "$nested"; exit 0; fi
 printf '\nDone. Open a new terminal, then: deckhand login, then deckhand doctor\n'

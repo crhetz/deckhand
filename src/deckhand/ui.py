@@ -119,7 +119,7 @@ class UI:
         return "\033[%s%sm" % ("1;" if bold else "", code)
 
     def edition(self, name, color=""):
-        """' · UFG edition' in the team color, or "" without a team."""
+        """' · Acme edition' in the team color, or "" without a team."""
         if not name:
             return ""
         return " %s%s%s %s%s edition%s" % (self.D, self.S["sep"], self.R, self.rgb(color, bold=True), name, self.R)

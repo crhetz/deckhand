@@ -31,8 +31,9 @@ Nothing organization-specific is built in. You point it at your Fleet and your f
 
 ## Repo layout
 
-- `src/deckhand/`: the tool. `tests/`: unit tests against a fake Fleet (`PYTHONPATH=src:tests python3 -m unittest discover -s tests`).
-- `install/`: `install.sh` (macOS; run from a clone it installs this folder editable, so `git pull` updates the tool) and `Install-Deckhand.ps1` (Windows).
+- `src/deckhand/`: the tool. `cli.py` reads the command line; the commands live in `commands/` (`hosts.py` look-ups, `actions.py` run/refetch/install/diag, `repo.py` the gitops repo, `admin.py` login/doctor/tui/help). `setup.py` is the step-by-step login, `api.py` talks to Fleet, `ui.py` draws the terminal output.
+- `tests/`: unit and end-to-end tests against a fake Fleet (see Development).
+- `install/`: the one-line setups `get.sh` (macOS) and `get.ps1` (Windows), and the installers they run, `install.sh` and `Install-Deckhand.ps1`. Run from a clone, the installers install that folder editable, so `git pull` updates the tool.
 - Runtime files stay out of git: logs, caches and the fleetctl download live under the deckhand folder (`DECKHAND_ROOT`, default `~/deckhand`), settings in `~/.config/deckhand`.
 
 ## Install
@@ -112,7 +113,7 @@ The token goes into Keychain on a Mac or Credential Manager on Windows. It's nev
 | `browser` | `Microsoft Edge` | Every link opens here, never in the default browser |
 | `repo` | `~/deckhand/gitops` | Your `fleetctl gitops` repo clone |
 | `tools_dir`, `diag_dir`, `log_dir`, `cache_dir` | under `~/deckhand` | Working folders |
-| `logo` | `none` | Path to an image for the `deckhand dex` page header |
+| `logo` | none | Path to an image for the `deckhand dex` page header |
 | `team_name`, `team_color` | none | A team edition: `deckhand version`, help, doctor and the TUI say "<name> edition", in that color (`#RRGGBB`) |
 | `branch_prefix` | `deckhand/` | Branches made by `ship` and `push` |
 | `check_script` | none | Repo-relative Python check that `preflight` and `check` run (e.g. `ci/check.py`) |
@@ -125,7 +126,7 @@ The token goes into Keychain on a Mac or Credential Manager on Windows. It's nev
 deckhand tui
 ```
 
-A full-screen terminal app: a host list on the left, and Summary, Policies, Software, Labels and Scripts tabs for the selected host. Press Ctrl+P for the command palette.
+A full-screen terminal app: the host list on top, and Summary, Policies, Software, Labels and Scripts tabs below for the selected host. Press Ctrl+P for the command palette.
 
 | Key | Action |
 | --- | --- |
@@ -192,7 +193,13 @@ Folders with an `apply.sh` instead still work. They need bash, which on Windows 
 
 ```bash
 python3 -m pip install -e ".[dev]"
+python3 -m ruff check src tests
 PYTHONPATH=tests python3 -m unittest discover -s tests
 ```
 
-`tests/test_gitops.py` runs ship, push, sync and upload end to end against a local git origin and a fake Fleet. CI runs on macOS, Windows and Linux, and the Windows job also does a real install with `Install-Deckhand.ps1`.
+The tests need no Fleet and no network: `tests/fakefleet.py` is a small local Fleet API.
+- `test_commands.py` runs every everyday command (host, hosts, labels, scripts, open, refetch, run, install, diag), including the `[y/N]` answers and the refusal without a terminal.
+- `test_gitops.py` runs ship, push, sync and upload end to end against a local git origin and a stand-in fleetctl.
+- `test_setup.py` walks through `deckhand login` with scripted answers; `test_tui.py` drives the TUI headless (skipped without Textual).
+
+CI runs on macOS, Windows and Linux, plus the Mac's own Python 3.9, and the Windows jobs also do real installs with `Install-Deckhand.ps1`.

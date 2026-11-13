@@ -1,11 +1,15 @@
 # Changelog
 
-## Unreleased
+## 2.0.0 (2026-11-13)
 - `deckhand login` (also `deckhand setup`) is a step-by-step setup: Fleet URL (checked with the server), API token, then an optional guided part: default fleet, browser, gitops repo (offers to clone), DEX logo, and optional tools (git, gh, PowerShell) with a `[y/N]` before each install. `--from <file>` starts from a team settings file; `--token-only` only replaces the token.
 - One-line setup: `install/get.ps1` and `install/get.sh` install git if missing, clone or update the repo, install deckhand and offer `deckhand login` (`DECKHAND_TEAM` = a team settings file).
 - Team edition: `team_name` and `team_color` settings; version, help, doctor, setup and the TUI show "<name> edition", and `login --from` a team file opens with an animated "<name> edition loaded".
+- `deckhand dex`: dark theme by default; the sun/moon button switches to light (remembered per browser).
 - Install from a clone or ZIP, no wheel needed; a clone is installed editable.
 - New `fleetctl` setting; Windows fixes (token read-back, prompts only on a real console, pipx app folder).
+- The installers hand the path of the installed deckhand to the one-line setup (no second pipx lookup), and show as sub-steps of it.
+- Inside: the commands moved out of `cli.py` into `deckhand/commands/` (hosts, actions, repo, admin); no change in behavior.
+- Tests for every everyday command (host, hosts, labels, scripts, open, refetch, run, install, diag) and a headless TUI test.
 
 ## 2.0.0.dev4 (2026-11-13)
 - First version in this repo.

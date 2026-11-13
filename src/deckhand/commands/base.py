@@ -1,0 +1,127 @@
+"""What every command shares: output, option parsing, finding a host, logs."""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import sys
+from datetime import datetime
+from pathlib import Path
+
+from .. import config, render
+from ..api import Fleet, FleetError, host_name
+from ..ui import UI, Abort, is_terminal
+
+
+class Base:
+    def __init__(self, ui: UI, cfg: config.Config):
+        self.ui, self.cfg = ui, cfg
+        self.fleet = Fleet(cfg, ui)
+        render.setup(ui.color_out, ui.utf8, cfg.fleet_url)
+        self.host = None  # set by resolve()
+
+    # --- helpers -------------------------------------------------------------------
+    def out(self, s=""):
+        sys.stdout.write(s + "\n")
+        sys.stdout.flush()
+
+    def need_val(self, flag, args, i):
+        if i + 1 >= len(args) or not args[i + 1] or args[i + 1].startswith("-"):
+            self.ui.usage_die("%s needs a value." % flag, "Run: deckhand %s --help" % self.cmd)
+        return args[i + 1]
+
+    def bad_option(self, a):
+        self.ui.usage_die("Unknown option %s" % a, "Run: deckhand %s --help" % self.cmd)
+
+    def fail(self, e: FleetError):
+        self.ui.die(str(e), *e.hints)
+
+    def get(self, path, what, label=None, **kw):
+        try:
+            return self.fleet.get(path, what, label=label, **kw) or {}
+        except FleetError as e:
+            self.fail(e)
+
+    def resolve(self, ident):
+        """Finds one host or stops with a clear message (several matches are listed, never guessed)."""
+        if not ident:
+            self.ui.usage_die("Which host? Give a hostname or serial number.", "Run: deckhand %s --help" % self.cmd)
+        try:
+            h, note, many = self.fleet.resolve_host(ident)
+        except FleetError as e:
+            self.fail(e)
+        if many:
+            self.ui.error("'%s' is not an exact name or serial, and %d hosts match it:" % (ident, len(many)))
+            saved = sys.stdout
+            sys.stdout = sys.stderr
+            try:
+                render.COLOR = self.ui.color_err
+                render.cmd_hosts_table({"hosts": many})
+            finally:
+                sys.stdout = saved
+                render.COLOR = self.ui.color_out
+            self.ui.hint("Use the full NAME or SERIAL from the list.")
+            raise Abort(1)
+        if not h.get("id"):
+            self.ui.die("Fleet's answer for %s was not what deckhand expected." % ident, "Run with -v and check %s" % self.cfg.fleet_url)
+        if note:
+            self.ui.info(note)
+        self.host = {"json": h, "id": h["id"], "name": host_name(h), "team_id": render.team_id(h), "team": render.team_name(h),
+                     "status": h.get("status") or "-", "platform": h.get("platform") or "-"}
+        self.cache_hosts([self.host["name"]])
+        return self.host
+
+    def cache_hosts(self, names):
+        """Remembers host names for shell completion (names only)."""
+        try:
+            d = Path(self.cfg.cache_dir)
+            d.mkdir(parents=True, exist_ok=True)
+            f = d / "hosts"
+            have = set(f.read_text().split("\n")) if f.is_file() else set()
+            (d / "hosts.tmp").write_text("\n".join(sorted((have | set(names)) - {""})) + "\n")
+            os.replace(d / "hosts.tmp", f)
+        except OSError:
+            pass
+
+    def host_card_line(self):
+        h, u = self.host, self.ui
+        stat = "%s%s online%s" % (u.GRN, u.S["dot"], u.R) if h["status"] == "online" else "%s%s %s%s" % (u.YEL, u.S["skip"], h["status"], u.R)
+        return "%s%s%s  %s  %sfleet %s %s id %s%s" % (u.B, h["name"], u.R, stat, u.D, h["team"], u.S["sep"], h["id"], u.R)
+
+    def rule(self, title=""):
+        u = self.ui
+        cols = min(_cols(), 100)
+        n = max(4, cols - len(title) - 4) if title else cols
+        line = u.S["rule"] * n
+        if title:
+            u._e("%s%s%s %s %s%s" % (u.D, u.S["rule"] * 2, u.R, title, u.D + line, u.R))
+        else:
+            u._e("%s%s%s" % (u.D, line, u.R))
+
+    def log_file(self, prefix, name):
+        d = Path(self.cfg.log_dir)
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return None
+        return d / ("%s-%s-%s.txt" % (prefix, re.sub(r"[^A-Za-z0-9._-]", "_", name), datetime.now().strftime("%Y%m%d-%H%M%S")))
+
+    def pick(self, q, items, label):
+        u = self.ui
+        for n, it in enumerate(items, 1):
+            u._e("  %s%2d%s  %s" % (u.CYN, n, u.R, label(it)))
+        if not is_terminal(u.stdin):
+            u.die("Pick needs a terminal.", "Pass the name on the command line.")
+        u.err.write("%s?%s %s %s[1-%d]%s " % (u.CYN + u.B, u.R, q, u.D, len(items), u.R))
+        u.err.flush()
+        a = u.stdin.readline().strip()
+        if not a.isdigit() or not 1 <= int(a) <= len(items):
+            u.usage_die("No diagnostic picked.", "Run: deckhand diag --help")
+        return items[int(a) - 1]
+
+
+def _cols():
+    try:
+        return int(os.environ.get("COLUMNS") or shutil.get_terminal_size((80, 24)).columns)
+    except ValueError:
+        return 80

@@ -64,18 +64,18 @@ pkg="$dir${sub:+/$sub}"
 [ -f "$pkg/install/install.sh" ] || die "$pkg/install/install.sh is not there." "Is DECKHAND_REPO (and DECKHAND_SUBDIR) right?"
 
 say "3/4 Install"
-bash "$pkg/install/install.sh" <"$TTY" || die "The installer stopped (see above)."
+binfile="$(mktemp)"; trap 'rm -f "$binfile"' EXIT
+DECKHAND_BIN_OUT="$binfile" bash "$pkg/install/install.sh" <"$TTY" || die "The installer stopped (see above)."
+bin="$(cat "$binfile")"
 
 say "4/4 Setup"
-bindir="$(python3 -m pipx environment --value PIPX_BIN_DIR 2>/dev/null | tail -n 1)"
-[ -x "$bindir/deckhand" ] || die "deckhand was installed but can't be found." "Open a new terminal and run: deckhand login"
 login=(login)
 if [ -n "${DECKHAND_TEAM:-}" ]; then
   [ -f "$DECKHAND_TEAM" ] || die "Team settings file $DECKHAND_TEAM is not there."
   login+=(--from "$(cd "$(dirname "$DECKHAND_TEAM")" && pwd)/$(basename "$DECKHAND_TEAM")")
 fi
 if ask "  Start the step-by-step setup (deckhand ${login[*]}) now?"; then
-  "$bindir/deckhand" "${login[@]}" <"$TTY" || true
+  "$bin" "${login[@]}" <"$TTY" || true
 else
   echo "  Later, in a new terminal:  deckhand ${login[*]}"
 fi
