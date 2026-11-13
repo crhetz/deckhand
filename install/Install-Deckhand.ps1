@@ -122,7 +122,10 @@ Ok "pipx $(& $pyCmd @pyArgs -m pipx --version)"
 Say "3/4 deckhand (with the TUI)"
 $spec = if ($Source -like '*.whl') { "$Source[tui]" } else { "deckhand[tui] @ $Source" }
 try { Invoke-Py -m pipx install --force $spec } catch { Stop-Install "pipx could not install deckhand: $_" }
-$bin = Join-Path $env:USERPROFILE '.local\bin\deckhand.exe'
+# Ask pipx where it puts apps: newer pipx versions use a different folder than ~\.local\bin.
+$binDir = (& $pyCmd @pyArgs -m pipx environment --value PIPX_BIN_DIR | Select-Object -Last 1)
+if ($LASTEXITCODE -ne 0 -or -not $binDir) { Stop-Install "pipx installed deckhand but would not say where (pipx environment failed)." "Run: $pyCmd $($pyArgs -join ' ') -m pipx list" }
+$bin = Join-Path $binDir.Trim() 'deckhand.exe'
 if (-not (Test-Path $bin)) { Stop-Install "pipx finished but $bin is not there." "Run: $pyCmd $($pyArgs -join ' ') -m pipx list" }
 Ok "$(& $bin --no-color version | Select-Object -First 1) at $bin"
 

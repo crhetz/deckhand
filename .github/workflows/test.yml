@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest, ubuntu-latest]
-        python: ["3.9", "3.12"]
+        python: ["3.10", "3.13"]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -29,6 +29,24 @@ jobs:
           PYTHONPATH: tests
           PYTHONIOENCODING: utf-8
         run: python -m unittest discover -s tests -v
+
+  macos-system-python:
+    # The Python a Mac already has (Xcode command line tools, 3.9): what install.sh uses.
+    # GitHub no longer offers 3.9 through setup-python on its newest images.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install
+        run: |
+          /usr/bin/python3 --version
+          /usr/bin/python3 -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip   # the bundled pip is too old for editable installs
+          .venv/bin/python -m pip install -e ".[dev]"
+      - name: Unit tests
+        env:
+          PYTHONPATH: tests
+          PYTHONIOENCODING: utf-8
+        run: .venv/bin/python -m unittest discover -s tests -v
 
   windows-install:
     # The real install path a coworker takes: build the wheel, run Install-Deckhand.ps1.
@@ -50,7 +68,8 @@ jobs:
       - name: Smoke test
         shell: powershell
         run: |
-          $f = "$env:USERPROFILE\.local\bin\deckhand.exe"
+          $d = (py -3 -m pipx environment --value PIPX_BIN_DIR | Select-Object -Last 1).Trim()
+          $f = Join-Path $d "deckhand.exe"
           & $f version
           & $f --help
           & $f completion powershell | Out-Null

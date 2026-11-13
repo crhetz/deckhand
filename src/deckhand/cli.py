@@ -1029,7 +1029,13 @@ class App:
             u.check("fail", "PyYAML", "missing: reinstall with pipx (it comes with deckhand)")
             fails += 1
         fctl = sorted(Path(self.cfg.tools_dir).glob("bin/fleetctl-*/fleetctl*"))
-        if fctl:
+        if self.cfg.fleetctl:
+            if Path(self.cfg.fleetctl).is_file():
+                u.check("ok", "fleetctl", "%s (fleetctl setting)" % self.cfg.fleetctl)
+            else:
+                u.check("fail", "fleetctl", "the fleetctl setting points at %s, which is not there" % self.cfg.fleetctl)
+                fails += 1
+        elif fctl:
             u.check("ok", "fleetctl", "%s (downloaded by preflight)" % fctl[-1].parent.name.replace("fleetctl-", ""))
         else:
             u.check("skip", "fleetctl", "preflight downloads it on first run")

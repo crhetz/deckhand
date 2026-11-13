@@ -1,5 +1,5 @@
 """ship / push / preflight / sync / upload, end to end against a local "GitHub" (a bare git
-repo) and the fake Fleet. fleetctl is a stand-in script, so no download happens.
+repo) and the fake Fleet. fleetctl is a stand-in (fakefleetctl.py), so no download happens.
 Prompts run under a pseudo-terminal (POSIX only; Windows CI runs the non-interactive parts).
 """
 from __future__ import annotations
@@ -67,12 +67,16 @@ class GitopsTests(unittest.TestCase):
         self.origin = origin
         # fleetctl stand-in for Fleet 4.96.0: records its arguments, fails if FAIL_DRYRUN is set
         tools = self.root / "tools"
-        fc = tools / "bin" / "fleetctl-4.96.0" / "fleetctl"
-        fc.parent.mkdir(parents=True)
-        fc.write_text('#!/bin/sh\necho "fleetctl $*" >> "$HOME/fleetctl.log"\n'
-                      'test -n "$FLEET_SECRET_X" || { echo "missing FLEET_SECRET_X"; exit 1; }\n'
-                      'test -z "$FAIL_DRYRUN" || { echo "dry-run error: bad thing"; exit 1; }\necho "[+] would have applied"\n')
-        fc.chmod(0o755)
+        # (the "fleetctl" setting points at it: a .cmd on Windows, a shell script elsewhere)
+        tools.mkdir(parents=True)
+        stand_in = Path(__file__).resolve().parent / "fakefleetctl.py"
+        if POSIX:
+            self.fleetctl = tools / "fleetctl"
+            self.fleetctl.write_text('#!/bin/sh\nexec "%s" "%s" "$@"\n' % (sys.executable, stand_in))
+            self.fleetctl.chmod(0o755)
+        else:
+            self.fleetctl = tools / "fleetctl.cmd"
+            self.fleetctl.write_text('@"%s" "%s" %%*\n@exit /b %%ERRORLEVEL%%\n' % (sys.executable, stand_in))
         self.fake = FakeFleet({("GET", "/api/v1/fleet/version"): (200, {"version": "4.96.0"}),
                                ("GET", "/api/v1/fleet/teams?per_page=500"): (200, {"teams": [{"id": 3, "name": "Pilot"}]})})
         self.bin = self.tmp / "bin"
@@ -96,7 +100,12 @@ class GitopsTests(unittest.TestCase):
         env = {"PATH": str(self.bin) + os.pathsep + os.environ["PATH"], "HOME": str(self.home), "LANG": "C.UTF-8",
                "DECKHAND_FLEET_URL": self.fake.url, "FLEET_API_TOKEN": "tok", "NO_COLOR": "1", "DECKHAND_NO_SPINNER": "1",
                "DECKHAND_CONFIG": str(self.tmp / "none.json"), "DECKHAND_ROOT": str(self.root), "TERM": "xterm",
-               "PYTHONPATH": str(ROOT / "src"), "PYTHONIOENCODING": "utf-8", "USER": "t", **GITENV}
+               "PYTHONPATH": str(ROOT / "src"), "PYTHONIOENCODING": "utf-8", "USER": "t",
+               "DECKHAND_FLEETCTL": str(self.fleetctl), **GITENV}
+        if not POSIX:  # Python and git need these on Windows; the home folder is the test's
+            env.update({k: os.environ[k] for k in ("SYSTEMROOT", "COMSPEC", "PATHEXT", "TEMP", "TMP") if k in os.environ})
+            env.update({"USERPROFILE": str(self.home), "APPDATA": str(self.home / "AppData" / "Roaming"),
+                        "LOCALAPPDATA": str(self.home / "AppData" / "Local")})
         env.update(extra or {})
         cmd = [sys.executable, "-m", "deckhand", *args]
         if answer is None:
@@ -163,6 +172,14 @@ class GitopsTests(unittest.TestCase):
         rc, out = self.run_cli(["ship", "staging-x"], extra={"FAIL_DRYRUN": "1"})
         self.assertEqual(rc, 1, out)
         self.assertIn("dry-run error: bad thing", out)
+        self.assertEqual(self.remote_branches(), ["main"])
+
+    def test_missing_fleetctl_setting_stops(self):
+        self.stage("staging-x", {"title": "X"}, {"platforms/x.ps1": "x\n"})
+        rc, out = self.run_cli(["ship", "staging-x"], extra={"DECKHAND_FLEETCTL": str(self.tmp / "no-such-fleetctl")})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("which is not there", out)
+        self.assertNotIn("Downloading fleetctl", out)  # never falls back to a download
         self.assertEqual(self.remote_branches(), ["main"])
 
     @unittest.skipUnless(POSIX, "needs a pty")

@@ -80,6 +80,7 @@ Settings live in `~/.config/deckhand/config.json` on a Mac and `%APPDATA%\deckha
 | `branch_prefix` | `deckhand/` | Branches made by `ship` and `push` |
 | `check_script` | none | Repo-relative Python check that `preflight` and `check` run (e.g. `ci/check.py`) |
 | `lint_script` | none | Repo-relative PowerShell lint script; without it the bundled lint runs |
+| `fleetctl` | none | A fleetctl to use as-is (for PCs that can't download from GitHub); without it pre-flight downloads the one matching your server |
 
 ## Host browser (`deckhand tui`)
 

@@ -396,7 +396,14 @@ def fleetctl_path(cfg, ver):
 
 def get_fleetctl(app, ver):
     """fleetctl matching the server, downloaded once from Fleet's GitHub release and checked
-    against the release's checksums.txt. No fallback to another version."""
+    against the release's checksums.txt. No fallback to another version.
+    The "fleetctl" setting names one to use as-is instead (nothing is downloaded)."""
+    if app.cfg.fleetctl:
+        own = Path(app.cfg.fleetctl)
+        if not own.is_file():
+            raise FleetError("The fleetctl setting points at %s, which is not there." % own,
+                             "Fix the path, or set \"fleetctl\": \"\" to download the one matching the server.")
+        return own
     exe = fleetctl_path(app.cfg, ver)
     if exe.is_file():
         return exe
@@ -450,7 +457,10 @@ def dry_run(app, repo: Path):
     except FleetError as e:
         u.error(str(e), *e.hints)
         return 1
-    u.info("fleetctl %s (matches the server)" % ver)
+    if app.cfg.fleetctl:
+        u.info("fleetctl from the fleetctl setting: %s (the server is %s; they should match)" % (exe, ver))
+    else:
+        u.info("fleetctl %s (matches the server)" % ver)
     import yaml
     wf = repo / ".github" / "workflows" / "workflow.yml"
     try:

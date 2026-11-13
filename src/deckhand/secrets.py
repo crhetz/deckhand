@@ -50,12 +50,15 @@ def save_token(token: str) -> str:
         _win_write(token)
     else:
         raise SecretError("No OS secret store here. Set FLEET_API_TOKEN in your shell instead.")
-    if _read_store() != token:
-        raise SecretError("Saved the token, but reading it back gave something else. Nothing else was changed.")
+    back = _read_store()
+    if back != token:
+        what = "nothing" if back is None else "a different value (%d characters)" % len(back)
+        raise SecretError("Saved the token to %s, but reading it back gave %s. Nothing else was changed." % (store_name(), what))
     return store_name()
 
 
-def _read_store(service=SERVICE):
+def _read_store(service=None):
+    service = service or SERVICE  # looked up at call time, like the writers
     if sys.platform == "darwin":
         return _mac_read(service)
     if sys.platform == "win32":
@@ -64,7 +67,8 @@ def _read_store(service=SERVICE):
 
 
 # --- macOS Keychain ---------------------------------------------------------
-def _mac_read(service=SERVICE):
+def _mac_read(service=None):
+    service = service or SERVICE
     try:
         p = subprocess.run(["security", "find-generic-password", "-a", getpass.getuser(), "-s", service, "-w"],
                            capture_output=True, text=True)
@@ -108,7 +112,8 @@ if sys.platform == "win32":  # pragma: no cover - exercised by the Windows CI jo
     _CRED_TYPE_GENERIC, _CRED_PERSIST_LOCAL_MACHINE, _ERROR_NOT_FOUND = 1, 2, 1168
 
 
-def _win_read(service=SERVICE):  # pragma: no cover
+def _win_read(service=None):  # pragma: no cover
+    service = service or SERVICE
     p = ctypes.POINTER(_CREDENTIAL)()
     if not _adv.CredReadW(service, _CRED_TYPE_GENERIC, 0, ctypes.byref(p)):
         err = ctypes.get_last_error()
