@@ -146,6 +146,19 @@ class UI:
         a = self.stdin.readline()
         return a.strip().lower() in ("y", "yes")
 
+    def ask(self, question, default=""):
+        """One line of text. Enter keeps the default (shown in brackets). No terminal = die."""
+        if not is_terminal(self.stdin):
+            self.die("This needs an answer from you, and there is no terminal to ask on.",
+                     "Run it from a terminal window (not in a pipe or script). Nothing was done.")
+        shown = " %s[%s]%s" % (self.D, default, self.R) if default else ""
+        self.err.write("%s?%s %s%s: " % (self.CYN + self.B, self.R, question, shown))
+        self.err.flush()
+        a = self.stdin.readline()
+        if not a:  # end of input: treat as "keep"
+            self.err.write("\n")
+        return a.strip() or default
+
 
 def duration(s):
     return "%dm %02ds" % (s // 60, s % 60) if s >= 60 else "%ds" % s

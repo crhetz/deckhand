@@ -1,5 +1,6 @@
 """Runs a command on a pseudo-terminal and types answers at its [y/N] / [1-n] prompts (POSIX only)."""
 import os
+import re
 import subprocess
 import time
 
@@ -30,7 +31,7 @@ def run_pty(cmd, env, answer, cwd=None):
                 err += chunk
             else:
                 out += chunk
-        prompts = err.count(b"[y/N]") + err.count(b"[1-")
+        prompts = len(re.findall(rb"(?:^|[\r\n])(?:\x1b\[[0-9;]*m)*\?(?:\x1b\[[0-9;]*m)* ", err))  # every prompt starts a line with "? "
         if sent < min(prompts, len(answers)):
             os.write(mfd, (answers[sent] + "\n").encode())
             sent += 1

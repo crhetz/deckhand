@@ -22,7 +22,8 @@
 | `deckhand diag <host> <name>` | Run a diagnostic script from your diag folder |
 | `deckhand scripts`, `deckhand labels` | List scripts and labels |
 | `deckhand ship`, `push`, `preflight`, `check`, `sync`, `tidy`, `upload` | Work with your gitops repo |
-| `deckhand login`, `doctor`, `completion`, `version` | Setup and checks |
+| `deckhand login` (or `setup`) | Step-by-step setup: Fleet URL, token, then optional extras |
+| `deckhand doctor`, `completion`, `version` | Checks and shell completion |
 
 `deckhand help <command>` shows the options and examples for each one.
 
@@ -56,18 +57,31 @@ No git on Windows? Use **Code > Download ZIP** on GitHub, unzip it, and run the 
 
 Installed from a clone, deckhand runs straight from that folder, so `git pull` is all an update takes. A ZIP install is a copy: download a new ZIP and run the installer again to update.
 
-Both scripts install Python if needed (Windows only, after asking), then pipx, then deckhand with the TUI, then tab completion. After that, open a new terminal, add your settings (below) and run:
+Both scripts install Python if needed (Windows only, after asking), then pipx, then deckhand with the TUI, then tab completion.
+
+## Set up
+
+Open a new terminal and run:
 
 ```text
-deckhand login     # paste your Fleet API token (Fleet > avatar > My account > Get API token)
-deckhand doctor    # checks settings, token, Fleet, browser and tools
+deckhand login
 ```
+
+It walks you through setup one step at a time:
+1. **Your Fleet URL.** Paste the address you open Fleet at; deckhand checks that a Fleet server answers there.
+2. **Your API token** (Fleet > avatar > My account > Get API token). It's checked with Fleet before anything is saved.
+
+Then it asks `[y/N]` to continue with the optional part: your default fleet (picked from a list), the browser for links, your gitops repo (it offers to clone it), a logo for `deckhand dex`, and optional tools (git, gh, PowerShell). Each tool is installed only after its own `[y/N]`, and gh can sign you in to GitHub in your chosen browser.
+
+Run `deckhand login` again any time to change an answer; Enter keeps what you have. `deckhand login --token-only` only replaces the token, and `deckhand doctor` checks everything.
+
+**Team settings:** if your team keeps a deckhand settings file, start from it with `deckhand login --from <file>`. Its values become the suggested answers, and settings that aren't asked about (like `branch_prefix` or `check_script`) are copied in.
 
 The token goes into Keychain on a Mac or Credential Manager on Windows. It's never printed, logged, written to a file or put on a command line. `$FLEET_API_TOKEN` takes priority over the saved token if it's set.
 
 ## Settings
 
-Settings live in `~/.config/deckhand/config.json` on a Mac and `%APPDATA%\deckhand\config.json` on Windows (`DECKHAND_CONFIG` points at another file). The order is defaults, then this file, then `DECKHAND_*` environment variables. An unknown key is an error.
+`deckhand login` writes your settings for you. They live in `~/.config/deckhand/config.json` on a Mac and `%APPDATA%\deckhand\config.json` on Windows (`DECKHAND_CONFIG` points at another file). The order is defaults, then this file, then `DECKHAND_*` environment variables. An unknown key is an error.
 
 ```json
 {

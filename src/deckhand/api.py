@@ -70,8 +70,7 @@ class Fleet:
     # --- raw call ----------------------------------------------------------------
     def call(self, method, path, body=None, timeout=60, label="Talking to Fleet"):
         if not self.cfg.fleet_url:
-            raise FleetError("No Fleet URL is set.", ["Add \"fleet_url\": \"https://<your-fleet>\" to the config file (deckhand doctor shows where),",
-                                                     "or set DECKHAND_FLEET_URL."])
+            raise FleetError("No Fleet URL is set.", ["Set it up step by step:  deckhand login"])
         url = self.cfg.fleet_url + path
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(url, data=data, method=method)

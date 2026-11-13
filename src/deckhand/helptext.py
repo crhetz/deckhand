@@ -73,7 +73,7 @@ def _help(h):
     h.cmd("sync", "Put the clone on a fresh main, prune merged branches")
     h.cmd("upload <installer>", "Upload a custom package; prints its hash_sha256")
     h.sec("Setup")
-    h.cmd("login", "Save your Fleet API token (%s)" % ("Keychain" if sys.platform == "darwin" else "Credential Manager" if sys.platform == "win32" else "not on this system"))
+    h.cmd("login", "Step-by-step setup: Fleet URL, API token, then optional extras")
     h.cmd("doctor", "Check token, Fleet access and local tools")
     h.cmd("tidy [--apply]", "Keep %s in shape: shipped staging" % _short(str(_root(h))) + ", old logs, merged branches")
     h.cmd("completion zsh|bash|powershell", "Print the shell completion script")
@@ -335,13 +335,25 @@ def _tui(h):
 
 
 def _login(h):
-    h.title("deckhand login")
-    h.line("Asks for your Fleet API token (hidden as you paste), checks it with Fleet,")
-    h.line("then saves it in %s." % secrets.store_name())
-    h.line("Nothing is saved if Fleet does not accept it. The token is never printed,")
-    h.line("logged, written to a file or put on a command line.")
-    h.line("Get one in Fleet: avatar %s My account %s Get API token" % (h.S["menu"], h.S["menu"]))
+    h.title("deckhand login [--from <settings file>] [--token-only]")
+    h.line("Step-by-step setup (also: deckhand setup). Run it again any time to change things.")
+    h.line("  1. Your Fleet URL: checked with the server, then saved to your settings file.")
+    h.line("  2. Your API token (hidden as you paste): checked with Fleet, then saved in")
+    h.line("     %s. Nothing is saved if Fleet does not accept it." % secrets.store_name())
+    h.line("Then a [y/N] to continue with the optional part: default fleet, browser, gitops")
+    h.line("repo (offers to clone it), DEX logo, and optional tools (git, gh, PowerShell),")
+    h.line("each installed only after its own [y/N].")
+    h.sec("Options")
+    h.cmd("--from <file>", "A team settings file: its values are the suggested answers (Enter")
+    h.cmd("", "accepts), and settings not asked about are copied in")
+    h.cmd("--token-only", "Only replace the API token")
+    h.sec("Notes")
+    h.line("Get a token in Fleet: avatar %s My account %s Get API token" % (h.S["menu"], h.S["menu"]))
+    h.line("The token is never printed, logged, written to a file or put on a command line.")
     h.line("$FLEET_API_TOKEN, if set, wins over the saved token.")
+    h.sec("Examples")
+    h.ex("deckhand login")
+    h.ex("deckhand login --from ~/team-tools/deckhand-team/config.json")
 
 
 def _doctor(h):

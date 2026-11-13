@@ -120,3 +120,39 @@ def load(env=None, path: Path | None = None) -> Config:
         values[k] = os.path.expanduser(values[k])
     names = {f.name for f in fields(Config)} - {"source"}
     return Config(source=source, **{k: values[k] for k in names})
+
+
+def read_file(path: Path) -> dict:
+    """The settings in one config file, checked like load() checks them. {} when there is no file."""
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise ConfigError("%s is not valid JSON: %s" % (path, e)) from e
+    if not isinstance(data, dict):
+        raise ConfigError("%s must hold one JSON object ({ ... })." % path)
+    unknown = sorted(set(data) - set(DEFAULTS))
+    if unknown:
+        raise ConfigError("%s has unknown setting(s): %s. Known: %s" % (path, ", ".join(unknown), ", ".join(DEFAULTS)))
+    for k, v in data.items():
+        if not isinstance(v, str):
+            raise ConfigError("%s: %s must be a string" % (path, k))
+    return data
+
+
+def save(updates: dict, path: Path | None = None) -> Path:
+    """Merges updates into the config file and writes it back. A symlinked config file is
+    written through to its target (the link stays). Returns the file written."""
+    path = path or config_path()
+    bad = sorted(set(updates) - set(DEFAULTS))
+    if bad:
+        raise ConfigError("Unknown setting(s): %s" % ", ".join(bad))
+    data = read_file(path)
+    data.update(updates)
+    target = path.resolve() if path.is_symlink() else path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(target.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    os.replace(str(tmp), str(target))
+    return target

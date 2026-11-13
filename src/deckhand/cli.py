@@ -24,7 +24,7 @@ from .ui import UI, Abort, duration, is_terminal, size
 
 COMMANDS = ["host", "hosts", "tui", "open", "refetch", "dex", "run", "install", "diag", "scripts", "labels", "ship", "push",
             "preflight", "check", "sync", "tidy", "upload", "login", "doctor", "completion", "version", "help"]
-ALIASES = {"h": "help", "ls": "hosts", "label": "labels", "script": "scripts", "dr": "doctor"}
+ALIASES = {"h": "help", "ls": "hosts", "label": "labels", "script": "scripts", "dr": "doctor", "setup": "login"}
 PKG = Path(__file__).resolve().parent
 
 
@@ -908,35 +908,30 @@ class App:
 
     # ======================================================================== login
     def c_login(self, args):
-        import getpass
-        if args:
-            self.ui.usage_die("deckhand login takes no arguments.", "It asks for the token, so it never lands in your shell history.")
-        u = self.ui
-        if sys.platform not in ("darwin", "win32"):
-            u.die("deckhand login saves to Keychain (macOS) or Credential Manager (Windows); this system has neither.",
-                  "Set FLEET_API_TOKEN in your shell instead.")
-        u.header("Save your Fleet API token")
-        u.dim("  Get one in Fleet: avatar %s My account %s Get API token" % (u.S["menu"], u.S["menu"]))
-        u.dim("  It is saved in %s and never shown." % secrets.store_name())
+        from . import setup
+        team, token_only, i = None, False, 0
+        while i < len(args):
+            a = args[i]
+            if a == "--from":
+                team = Path(os.path.expanduser(self.need_val(a, args, i)))
+                i += 2
+                continue
+            if a == "--token-only":
+                token_only = True
+            elif a.startswith("-"):
+                self.bad_option(a)
+            else:
+                self.ui.usage_die("deckhand login takes no token on the command line.",
+                                  "It asks for the token, so it never lands in your shell history.")
+            i += 1
+        if team is not None and not team.is_file():
+            self.ui.die("Settings file %s is not there." % team)
         if not is_terminal(sys.stdin):
-            u.die("deckhand login needs a terminal to ask for the token.", "Run it from a terminal window.")
-        tok = getpass.getpass("Paste the token (hidden): ").strip()
-        if not tok:
-            u.die("No token given. Nothing was saved.")
-        test = Fleet(self.cfg, u, token=tok)
+            self.ui.die("deckhand login asks questions, and there is no terminal to ask on.", "Run it from a terminal window.")
         try:
-            me = test.get("/api/v1/fleet/me", "Checking the token", label="Checking the token with Fleet") or {}
-        except FleetError as e:
-            u.die("%s Nothing was saved." % e, *e.hints)
-        try:
-            where = secrets.save_token(tok)
-        except secrets.SecretError as e:
-            u.die(str(e))
-        usr = (me.get("user") or {})
-        u.ok("Saved in %s. Signed in to Fleet as %s." % (where, usr.get("name") or usr.get("email") or "?"))
-        if os.environ.get("FLEET_API_TOKEN"):
-            u.warn("FLEET_API_TOKEN is set in this shell, and it wins over the saved token. Unset it to use the saved one.")
-        return 0
+            return setup.Setup(self, team).main(token_only=token_only)
+        except config.ConfigError as e:
+            self.ui.die(str(e))
 
     # ======================================================================== doctor
     def c_doctor(self, args):
@@ -947,7 +942,7 @@ class App:
         u._e("\n%sFleet%s" % (u.B, u.R))
         tok, src = secrets.load_token()
         if not self.cfg.fleet_url:
-            u.check("fail", "Fleet URL", "not set: add \"fleet_url\" to %s" % config.config_path())
+            u.check("fail", "Fleet URL", "not set: run deckhand login")
             fails += 1
         elif tok:
             u.check("ok", "API token", "from %s" % src)
