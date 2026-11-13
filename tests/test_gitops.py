@@ -1,0 +1,273 @@
+"""ship / push / preflight / sync / upload, end to end against a local "GitHub" (a bare git
+repo) and the fake Fleet. fleetctl is a stand-in script, so no download happens.
+Prompts run under a pseudo-terminal (POSIX only; Windows CI runs the non-interactive parts).
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from fakefleet import FakeFleet
+
+ROOT = Path(__file__).resolve().parent.parent
+POSIX = sys.platform != "win32"
+GITENV = {"GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "Test",
+          "GIT_COMMITTER_EMAIL": "t@example.com"}
+WORKFLOW = """name: x
+on: [push]
+jobs:
+  gitops:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ./.github/gitops
+        env:
+          FLEET_URL: x
+          FLEET_API_TOKEN: x
+          FLEET_SECRET_X: x
+"""
+
+
+def git(cwd, *a, check=True):
+    return subprocess.run(["git", *a], cwd=str(cwd), capture_output=True, text=True, check=check,
+                          env=dict(os.environ, **GITENV)).stdout
+
+
+class GitopsTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="deckhand-gitops-"))
+        self.home = self.tmp / "home"
+        self.root = self.home / "deckhand"
+        origin = self.tmp / "origin.git"
+        seed = self.tmp / "seed"
+        seed.mkdir(parents=True)
+        (seed / "default.yml").write_text("labels:\n  - path: ./labels/a.yml\n")
+        (seed / "labels").mkdir()
+        (seed / "labels" / "a.yml").write_text("- name: test-devices\n  description: test\n")
+        (seed / "fleets").mkdir()
+        (seed / "fleets" / "pilot.yml").write_text("name: Pilot\n")
+        (seed / ".github" / "workflows").mkdir(parents=True)
+        (seed / ".github" / "workflows" / "workflow.yml").write_text(WORKFLOW)
+        (seed / "platforms").mkdir()
+        (seed / "platforms" / "old.ps1").write_text("Write-Output old\n")
+        git(seed, "init", "-q", "-b", "main")
+        git(seed, "add", ".")
+        git(seed, "commit", "-qm", "init")
+        git(self.tmp, "clone", "-q", "--bare", str(seed), str(origin))
+        self.root.mkdir(parents=True)
+        self.repo = self.root / "gitops"
+        git(self.tmp, "clone", "-q", str(origin), str(self.repo))
+        git(self.repo, "config", "user.name", "Test")
+        git(self.repo, "config", "user.email", "t@example.com")
+        self.origin = origin
+        # fleetctl stand-in for Fleet 4.96.0: records its arguments, fails if FAIL_DRYRUN is set
+        tools = self.root / "tools"
+        fc = tools / "bin" / "fleetctl-4.96.0" / "fleetctl"
+        fc.parent.mkdir(parents=True)
+        fc.write_text('#!/bin/sh\necho "fleetctl $*" >> "$HOME/fleetctl.log"\n'
+                      'test -n "$FLEET_SECRET_X" || { echo "missing FLEET_SECRET_X"; exit 1; }\n'
+                      'test -z "$FAIL_DRYRUN" || { echo "dry-run error: bad thing"; exit 1; }\necho "[+] would have applied"\n')
+        fc.chmod(0o755)
+        self.fake = FakeFleet({("GET", "/api/v1/fleet/version"): (200, {"version": "4.96.0"}),
+                               ("GET", "/api/v1/fleet/teams?per_page=500"): (200, {"teams": [{"id": 3, "name": "Pilot"}]})})
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+
+    def tearDown(self):
+        self.fake.close()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def stage(self, name, manifest, files):
+        d = self.root / name
+        (d / "files").mkdir(parents=True)
+        (d / "ship.json").write_text(json.dumps(manifest))
+        for rel, text in files.items():
+            p = d / "files" / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text)
+        return d
+
+    def run_cli(self, args, answer=None, extra=None):
+        env = {"PATH": str(self.bin) + os.pathsep + os.environ["PATH"], "HOME": str(self.home), "LANG": "C.UTF-8",
+               "DECKHAND_FLEET_URL": self.fake.url, "FLEET_API_TOKEN": "tok", "NO_COLOR": "1", "DECKHAND_NO_SPINNER": "1",
+               "DECKHAND_CONFIG": str(self.tmp / "none.json"), "DECKHAND_ROOT": str(self.root), "TERM": "xterm",
+               "PYTHONPATH": str(ROOT / "src"), "PYTHONIOENCODING": "utf-8", "USER": "t", **GITENV}
+        env.update(extra or {})
+        cmd = [sys.executable, "-m", "deckhand", *args]
+        if answer is None:
+            p = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+            return p.returncode, p.stdout + p.stderr
+        from ptyhelper import run_pty
+        out, err, rc = run_pty(cmd, env, answer, str(self.tmp))
+        return rc, out + err
+
+    def remote_branches(self):
+        return [b.strip() for b in git(self.origin, "branch", "--format=%(refname:short)").split()]
+
+    # ------------------------------------------------------------------ ship
+    @unittest.skipUnless(POSIX, "needs a pty")
+    def test_ship_pick_and_push(self):
+        self.stage("staging-teams-1.2.0", {"title": "Add Teams 1.2", "body": "Pilot only.", "delete": ["platforms/old.ps1"]},
+                   {"platforms/windows/new.ps1": "Write-Output new\n"})
+        rc, out = self.run_cli(["ship"], answer="1|y")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("Ready to ship", out)
+        self.assertIn("Add Teams 1.2", out)
+        branches = [b for b in self.remote_branches() if b.startswith("deckhand/add-teams-1-2-")]
+        self.assertEqual(len(branches), 1, out)
+        tree = git(self.origin, "ls-tree", "-r", "--name-only", branches[0])
+        self.assertIn("platforms/windows/new.ps1", tree)
+        self.assertNotIn("platforms/old.ps1", tree)
+        self.assertEqual(git(self.origin, "log", "-1", "--format=%s", branches[0]).strip(), "Add Teams 1.2")
+        self.assertEqual(git(self.repo, "rev-parse", "--abbrev-ref", "HEAD").strip(), "main")
+        self.assertEqual(git(self.repo, "status", "--porcelain"), "")
+        self.assertIn("fleetctl dry-run PASSED", out)
+        self.assertIn("--dry-run", (self.home / "fleetctl.log").read_text())
+        self.assertNotIn("main", [b for b in self.remote_branches() if b != "main" and b == "main"])
+        self.assertEqual(git(self.origin, "rev-list", "--count", "main").strip(), "1", "main on origin must not move")
+        self.assertTrue((self.root / "staging-teams-1.2.0" / ".deckhand-shipped.json").is_file())
+        rc, out2 = self.run_cli(["ship", "--list"])
+        self.assertNotIn("staging-teams-1.2.0", out2, "a pushed folder is not offered again")
+        logs = list((self.root / "logs").glob("ship-*.log"))
+        self.assertTrue(logs and "Pre-flight summary" in logs[0].read_text())
+        self.assertNotIn("tok", logs[0].read_text().replace("Token:", ""))
+
+    @unittest.skipUnless(POSIX, "needs a pty")
+    def test_ship_by_name_say_no(self):
+        self.stage("staging-thing", {"title": "Thing"}, {"platforms/t.ps1": "x\n"})
+        rc, out = self.run_cli(["ship", "thing"], answer="n")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("Nothing was committed or pushed", out)
+        self.assertEqual(self.remote_branches(), ["main"])
+        self.assertEqual(git(self.repo, "status", "--porcelain"), "")
+        self.assertIn("not pushed", git(self.repo, "stash", "list"))
+
+    @unittest.skipUnless(POSIX, "needs a pty")
+    def test_preflight_failure_leaves_clean_clone(self):
+        self.stage("staging-bad", {"title": "Bad"}, {"labels/b.yml": "- name: [unclosed\n"})
+        rc, out = self.run_cli(["ship", "bad"], answer="y")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("YAML does not parse", out)
+        self.assertIn("Fix the staging folder", out)
+        self.assertEqual(self.remote_branches(), ["main"])
+        self.assertEqual(git(self.repo, "status", "--porcelain"), "")
+        self.assertIn("failed pre-flight", git(self.repo, "stash", "list"))
+
+    def test_dryrun_failure_stops(self):
+        self.stage("staging-x", {"title": "X"}, {"platforms/x.ps1": "x\n"})
+        rc, out = self.run_cli(["ship", "staging-x"], extra={"FAIL_DRYRUN": "1"})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("dry-run error: bad thing", out)
+        self.assertEqual(self.remote_branches(), ["main"])
+
+    @unittest.skipUnless(POSIX, "needs a pty")
+    def test_dirty_clone_asks_first(self):
+        (self.repo / "stray.txt").write_text("mine\n")
+        self.stage("staging-y", {"title": "Y"}, {"platforms/y.ps1": "y\n"})
+        rc, out = self.run_cli(["ship", "staging-y"], answer="n")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("stray.txt", out)
+        self.assertTrue((self.repo / "stray.txt").exists())
+        self.assertEqual(git(self.repo, "stash", "list"), "")
+
+    def test_no_terminal_never_pushes(self):
+        self.stage("staging-z", {"title": "Z"}, {"platforms/z.ps1": "z\n"})
+        rc, out = self.run_cli(["ship", "staging-z"])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("no terminal", out)
+        self.assertEqual(self.remote_branches(), ["main"])
+
+    def test_manifest_cannot_escape_repo(self):
+        self.stage("staging-evil", {"title": "Evil", "delete": ["../../outside"]}, {})
+        rc, out = self.run_cli(["ship", "evil"])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("must be relative to the repo", out)
+        self.assertEqual(git(self.repo, "status", "--porcelain"), "")
+
+    def test_list_skips_shipped(self):
+        self.stage("staging-done", {"title": "Done"}, {"platforms/old.ps1": "Write-Output old\n"})
+        self.stage("staging-new", {"title": "New one"}, {"platforms/n.ps1": "n\n"})
+        rc, out = self.run_cli(["ship", "--list"], extra={"DECKHAND_FORCE_TABLE": "1"})
+        self.assertEqual(rc, 0, out)
+        self.assertIn("New one", out)
+        self.assertNotIn("staging-done", out)
+
+    # ------------------------------------------------------------------ push / sync
+    @unittest.skipUnless(POSIX, "needs a pty")
+    def test_push_changes_in_clone(self):
+        (self.repo / "platforms" / "hand.ps1").write_text("Write-Output fixed\n")
+        rc, out = self.run_cli(["push", "Fix by hand"], answer="y")
+        self.assertEqual(rc, 0, out)
+        b = [x for x in self.remote_branches() if x.startswith("deckhand/fix-by-hand-")]
+        self.assertEqual(len(b), 1, out)
+
+    def test_push_nothing(self):
+        rc, out = self.run_cli(["push", "Nothing"])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("Nothing to push", out)
+
+    def test_sync_deletes_merged_branch(self):
+        git(self.repo, "branch", "old-merged")
+        rc, out = self.run_cli(["sync"])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("Deleted merged branch old-merged", out)
+
+    # ------------------------------------------------------------------ upload
+    def test_upload_already_in_fleet(self):
+        f = self.tmp / "App-1.0.msi"
+        f.write_bytes(b"msi bytes")
+        import hashlib
+        sha = hashlib.sha256(b"msi bytes").hexdigest()
+        self.fake.routes[("GET", "/api/v1/fleet/software/titles?team_id=0&available_for_install=true&per_page=1000&hash_sha256=" + sha)] = (
+            200, {"software_titles": [{"id": 9, "name": "App", "hash_sha256": sha, "software_package": {"version": "1.0"}}]})
+        rc, out = self.run_cli(["upload", str(f)])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("Already in Fleet (Unassigned)", out)
+        self.assertIn("hash_sha256: " + sha, out)
+        self.assertFalse(any(m == "POST" for m, *_ in self.fake.requests))
+
+    @unittest.skipUnless(POSIX, "needs a pty")
+    def test_upload_replaces_old_staging_copy_after_yes(self):
+        f = self.tmp / "App-2.0.msi"
+        f.write_bytes(b"new msi " * 1000)
+        import hashlib
+        sha = hashlib.sha256(f.read_bytes()).hexdigest()
+        q = "/api/v1/fleet/software/titles?team_id=%s&available_for_install=true&per_page=1000&hash_sha256=" + sha
+        posts = []
+
+        def package(fake):
+            posts.append(1)
+            if len(posts) == 1:
+                return 409, {"message": "Couldn't add. App already has a package or app available for install on the No team."}
+            return 200, {"software_package": {"title_id": 10}}
+
+        def unassigned_hash(fake):
+            if posts and len(posts) >= 2:
+                return 200, {"software_titles": [{"id": 10, "name": "App", "hash_sha256": sha, "software_package": {"version": "2.0"}}]}
+            return 200, {"software_titles": []}
+        self.fake.routes.update({
+            ("GET", q % 0): (unassigned_hash, None),
+            ("GET", q % 3): (200, {"software_titles": []}),
+            ("POST", "/api/v1/fleet/software/package"): (package, None),
+            ("GET", "/api/v1/fleet/software/titles?team_id=0&available_for_install=true&per_page=1000"):
+                (200, {"software_titles": [{"id": 8, "name": "App"}]}),
+            ("GET", "/api/v1/fleet/software/titles/8?team_id=0"): (200, {"software_title": {"name": "App", "software_package": {
+                "version": "1.0", "install_script": "# Staging copy for the gitops repo (upload script)\nexit 1\n"}}}),
+            ("DELETE", "/api/v1/fleet/software/titles/8/available_for_install?team_id=0"): (204, {}),
+        })
+        rc, out = self.run_cli(["upload", str(f)], answer="y")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("Removed the older staging copy (title 8)", out)
+        self.assertIn("hash_sha256: " + sha, out)
+        body = [b for m, p, h, b in self.fake.requests if m == "POST"][-1]
+        self.assertIn(b"new msi new msi", body)
+        self.assertIn(b"exit 1", body)
+
+
+if __name__ == "__main__":
+    unittest.main()

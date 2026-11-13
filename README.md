@@ -1,0 +1,160 @@
+# deckhand
+
+`deckhand` is an admin command for [Fleet](https://fleetdm.com). It's one tool for macOS and Windows, covering:
+- looking up hosts and labels
+- a full-screen host browser in your terminal (`deckhand tui`)
+- a device experience (DEX) dashboard in your browser, built from live Fleet data (`deckhand dex`)
+- running scripts and installing packages on a PC, always after a `[y/N]` card
+- shipping changes to a `fleetctl gitops` repo as draft PRs
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `deckhand host <name\|serial>` | One host at a glance: status, user, OS, disk, failing policies, labels |
+| `deckhand hosts [search]` | Find hosts by name, serial, user email or IP |
+| `deckhand tui` | Full-screen host browser (see below) |
+| `deckhand dex` | DEX dashboard in your browser (see below) |
+| `deckhand open <host>` | Open the host's Fleet page |
+| `deckhand refetch <host>` | Ask the host to report in now |
+| `deckhand run <host> <script>` | Run a Fleet script on a host and print its output |
+| `deckhand install <host> <package>` | Install a package Fleet offers the host |
+| `deckhand diag <host> <name>` | Run a diagnostic script from your diag folder |
+| `deckhand scripts`, `deckhand labels` | List scripts and labels |
+| `deckhand ship`, `push`, `preflight`, `check`, `sync`, `tidy`, `upload` | Work with your gitops repo |
+| `deckhand login`, `doctor`, `completion`, `version` | Setup and checks |
+
+`deckhand help <command>` shows the options and examples for each one.
+
+Nothing organization-specific is built in. You point it at your Fleet and your folders in a settings file.
+
+## Repo layout
+
+- `src/deckhand/`: the tool. `tests/`: unit tests against a fake Fleet (`PYTHONPATH=src:tests python3 -m unittest discover -s tests`).
+- `install/`: `install.sh` (macOS; run from a clone it installs this folder editable, so `git pull` updates the tool) and `Install-Deckhand.ps1` (Windows).
+- Runtime files stay out of git: logs, caches and the fleetctl download live under the deckhand folder (`DECKHAND_ROOT`, default `~/deckhand`), settings in `~/.config/deckhand`.
+
+## Install
+
+**Windows** (no admin rights needed). Run this from the folder that holds the `.whl`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Install-Deckhand.ps1
+```
+
+**macOS:**
+
+```bash
+bash install.sh
+```
+
+Both scripts install Python if needed (Windows only, after asking), then pipx, then deckhand with the TUI, then tab completion. After that, open a new terminal, add your settings (below) and run:
+
+```text
+deckhand login     # paste your Fleet API token (Fleet > avatar > My account > Get API token)
+deckhand doctor    # checks settings, token, Fleet, browser and tools
+```
+
+The token goes into Keychain on a Mac or Credential Manager on Windows. It's never printed, logged, written to a file or put on a command line. `$FLEET_API_TOKEN` takes priority over the saved token if it's set.
+
+## Settings
+
+Settings live in `~/.config/deckhand/config.json` on a Mac and `%APPDATA%\deckhand\config.json` on Windows (`DECKHAND_CONFIG` points at another file). The order is defaults, then this file, then `DECKHAND_*` environment variables. An unknown key is an error.
+
+```json
+{
+  "fleet_url": "https://example.cloud.fleetdm.com",
+  "default_fleet": "Pilot",
+  "repo": "~/deckhand/gitops"
+}
+```
+
+| Key | Default | What it's for |
+| --- | --- | --- |
+| `fleet_url` | none (required) | Your Fleet server |
+| `default_fleet` | none | Fleet used when `--fleet` isn't given |
+| `browser` | `Microsoft Edge` | Every link opens here, never in the default browser |
+| `repo` | `~/deckhand/gitops` | Your `fleetctl gitops` repo clone |
+| `tools_dir`, `diag_dir`, `log_dir`, `cache_dir` | under `~/deckhand` | Working folders |
+| `logo` | `none` | Path to an image for the `deckhand dex` page header |
+| `branch_prefix` | `deckhand/` | Branches made by `ship` and `push` |
+| `check_script` | none | Repo-relative Python check that `preflight` and `check` run (e.g. `ci/check.py`) |
+| `lint_script` | none | Repo-relative PowerShell lint script; without it the bundled lint runs |
+
+## Host browser (`deckhand tui`)
+
+```text
+deckhand tui
+```
+
+A full-screen terminal app: a host list on the left, and Summary, Policies, Software, Labels and Scripts tabs for the selected host. Press Ctrl+P for the command palette.
+
+| Key | Action |
+| --- | --- |
+| `/` | Filter hosts |
+| `r` | Refetch the host |
+| `i` | Install a package |
+| `x` | Run a script |
+| `d` | Run a diag |
+| `o` | Open the host in Fleet |
+| `F5` | Reload |
+| `q` | Quit |
+
+It needs Textual, which the install scripts add (the `[tui]` extra). The TUI never sees your API token: it reads through deckhand itself. Install, run and diag leave the screen and use the normal command, so the host card and its `[y/N]` prompt are still the only way to change a PC.
+
+## DEX dashboard (`deckhand dex`)
+
+```text
+deckhand dex                  # default fleet
+deckhand dex --fleet Pilot --logo ~/Pictures/logo.png
+deckhand dex --no-open --out ~/Desktop/dex.html
+```
+
+Builds one HTML page from live Fleet data and opens it in your browser. It changes nothing on any PC. The page shows:
+- a short briefing of how the fleet is doing today
+- one bar per PC (or tiles), coloured by status; hover to magnify and preview a PC, click for its details
+- cause chips (crashes, slow boot, low disk and so on) that light up the PCs they affect
+- small number boxes with trend lines, the top crashing apps, and a Cmd+K (Ctrl+K) search
+
+It reads the fleet's `DEX - Windows device experience` report, its app-crash report and its `DEX` policies. The status and reasons come from the report itself, so you tune thresholds in your gitops repo, not here. Each run saves the day's totals, so the trend lines grow one point a day. Set `logo` in your settings to show your logo every time.
+
+## Shipping to your gitops repo
+
+```text
+deckhand ship            # pick a ready staging folder from a list
+deckhand ship teams      # or name it
+deckhand push "Title"    # the changes already in your clone
+```
+
+`ship` runs these steps in order:
+1. Gets a fresh main.
+2. Applies the staging folder.
+3. Runs pre-flight: YAML, path refs, label lengths, secrets, your `check_script` or PowerShell lint, and `fleetctl gitops --dry-run`. fleetctl matches the server version and is checksum-verified.
+4. Shows one review card and asks `[y/N]`.
+5. Creates the branch, commits, pushes and opens a draft PR. It uses `gh` if it's signed in; otherwise it opens GitHub's new-PR page in your browser.
+6. Goes back to main and lists what else is ready.
+
+It never pushes to main and never merges. If a step fails, the clone is left clean: the applied changes go to `git stash` rather than being deleted.
+
+A staging folder has a `ship.json` and a `files/` folder. `files/` mirrors the repo, so `files/platforms/windows/scripts/X.ps1` lands at `platforms/windows/scripts/X.ps1`.
+
+```json
+{
+  "title": "Add Drive Mapper 2.3.0",
+  "body": "Pilot fleet only, scoped to a test label.",
+  "delete": ["platforms/windows/scripts/Old-Thing.ps1"],
+  "must_not_exist": ["platforms/windows/scripts/New-Thing.ps1"],
+  "run": [["python", "ci/check.py", "--write-baseline"]]
+}
+```
+
+Folders with an `apply.sh` instead still work. They need bash, which on Windows means Git Bash from `winget install Git.Git`.
+
+## Development
+
+```bash
+python3 -m pip install -e ".[dev]"
+PYTHONPATH=tests python3 -m unittest discover -s tests
+```
+
+`tests/test_gitops.py` runs ship, push, sync and upload end to end against a local git origin and a fake Fleet. CI runs on macOS, Windows and Linux, and the Windows job also does a real install with `Install-Deckhand.ps1`.

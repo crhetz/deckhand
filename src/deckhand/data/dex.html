@@ -1,0 +1,255 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Device Experience</title>
+<style>
+:root{--navy:#002E5D;--red:#B7312C;--blue:#009CDE;--ink:#101828;--sub:#5B6475;--line:#ECEEF2}
+*{box-sizing:border-box}body{margin:0;background:#fff;color:var(--ink);font-family:Arial,Helvetica,sans-serif;-webkit-font-smoothing:antialiased}
+nav{position:sticky;top:0;background:rgba(255,255,255,.85);backdrop-filter:saturate(1.8) blur(12px);border-bottom:1px solid var(--line);z-index:20}
+nav .in{max-width:1040px;margin:0 auto;padding:12px 24px;display:flex;align-items:center;gap:14px;font-size:13px;color:var(--sub)}nav b{color:var(--navy);font-size:14px}nav img{height:30px;width:auto;display:block;margin-right:4px}.src{font-size:11px;border:1px solid var(--line);border-radius:999px;padding:2px 8px;color:var(--sub)}nav .sp{flex:1}
+.k{border:1px solid var(--line);border-radius:999px;padding:6px 12px;background:#fff;cursor:pointer;font:inherit;font-size:13px;color:var(--sub);display:flex;gap:8px;align-items:center}
+.wrap{max-width:1040px;margin:0 auto;padding:52px 24px 96px}
+.eyebrow{font-size:13px;color:var(--sub);margin-bottom:12px}
+h1{font-size:44px;line-height:1.1;margin:0;color:var(--navy);letter-spacing:-.01em}h1 .r{color:var(--red)}
+.lede{font-size:17px;color:var(--sub);line-height:1.55;margin:14px 0 0;max-width:640px}
+.stats{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin-top:28px}
+.stat{border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.stat.link{cursor:pointer;transition:border-color .15s,background .15s}.stat.link:hover{border-color:#C9D3DE;background:#FAFCFE}.list2 div{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid #F0F2F5;font-size:13px}.list2 small{display:block;color:#8A93A3;font-size:11px;margin-top:2px}.list2 b{font-variant-numeric:tabular-nums;color:var(--navy);white-space:nowrap}.list2 b.r{color:var(--red)}
+.stat small{font-size:12px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.stat .n{font-size:22px;font-weight:700;color:var(--navy);height:22px;line-height:22px;font-variant-numeric:tabular-nums}.stat .n.r{color:var(--red)}.stat .f{font-size:11px;color:#8A93A3;display:flex;justify-content:space-between;align-items:center;gap:6px;min-height:18px;white-space:nowrap}
+/* fleet strip: one segment per PC, dock-style magnification */
+.board{margin-top:44px;border:1px solid var(--line);border-radius:18px;padding:22px 22px 18px}
+.bhead{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:16px}.bhead h2{font-size:18px;color:var(--navy);margin:0}.bhead p{margin:0;color:var(--sub);font-size:13px;flex:1}
+.toggle{display:inline-flex;background:#F3F5F8;border-radius:9px;padding:3px}.toggle button{font:inherit;font-size:12px;border:0;background:none;padding:5px 10px;border-radius:7px;cursor:pointer;color:var(--sub)}.toggle button.on{background:#fff;color:var(--ink);box-shadow:0 1px 2px rgba(16,24,40,.08)}
+.fbar{position:relative;display:flex;align-items:flex-end;gap:3px;height:96px;padding-top:24px}
+.seg{flex:1 1 0;height:40px;border-radius:6px;cursor:pointer;border:0;padding:0;transition:flex-grow .18s ease-out,height .18s ease-out,opacity .25s;position:relative;min-width:0}
+.seg.needs_attention{background:var(--red)}.seg.incomplete{background:repeating-linear-gradient(135deg,#B9C0CA 0 3px,#fff 3px 6px);box-shadow:inset 0 0 0 1px #B9C0CA}.seg.good{background:var(--navy)}
+.seg.dim{opacity:.13}.seg:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.seg .lb{position:absolute;left:50%;bottom:calc(100% + 4px);transform:translateX(-50%);font-size:10px;color:var(--sub);white-space:nowrap;opacity:0;transition:opacity .15s;pointer-events:none}.seg.big .lb{opacity:1}
+.peek{position:absolute;z-index:30;width:270px;background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 18px 44px rgba(16,24,40,.16);padding:14px 16px;pointer-events:none;opacity:0;transform:translateY(6px);transition:opacity .15s,transform .15s}.peek.on{opacity:1;transform:none}
+.peek b{color:var(--navy);font-size:15px}.peek .u{color:var(--sub);font-size:12px;margin:2px 0 10px}.peek ul{margin:0 0 10px;padding:0;list-style:none;font-size:12px;color:var(--red)}.peek ul li{padding:2px 0}
+.peek .m{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;font-size:11px;color:#8A93A3}.peek .m span b{display:block;font-size:14px;color:var(--ink)}.peek .m span b.r{color:var(--red)}.peek .hint{font-size:11px;color:#8A93A3;margin-top:10px}
+/* grid view */
+.cells{display:none;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px}.board.grid .cells{display:grid}.board.grid .fbar{display:none}
+.cell{border-radius:10px;border:1px solid var(--line);padding:10px 10px 8px;cursor:pointer;font-size:11px;color:var(--sub);background:#fff;text-align:left;font-family:inherit;display:flex;flex-direction:column;gap:4px;min-height:70px;transition:transform .15s,box-shadow .15s,opacity .25s}
+.cell:hover{transform:translateY(-2px);box-shadow:0 6px 16px rgba(16,24,40,.08)}.cell b{font-size:12px;color:var(--navy);white-space:nowrap}.cell .why{color:var(--red);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cell.needs_attention{border-color:#EFC3C5;background:#FDF6F6}.cell.needs_attention b{color:var(--red)}.cell.incomplete{border-style:dashed}.cell.dim{opacity:.25}
+/* causes: compact chips that light up their PCs above */
+.causes{display:flex;flex-wrap:wrap;gap:6px;margin-top:16px;padding-top:16px;border-top:1px solid #F2F4F7;align-items:center}
+.cause{font:inherit;font-size:13px;border:1px solid var(--line);background:#fff;border-radius:999px;padding:6px 11px;cursor:pointer;color:var(--ink);display:flex;gap:6px;align-items:baseline;transition:all .15s}.cause i{font-style:normal;color:var(--red);font-weight:700}.cause:hover{border-color:#C9D3DE}.cause.on{background:var(--navy);color:#fff;border-color:var(--navy)}.cause.on i{color:#fff}
+.find{margin-left:auto;display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:6px 12px;min-width:200px}.find input{border:0;outline:0;font:inherit;font-size:13px;flex:1;min-width:0}
+.explain{font-size:14px;color:var(--sub);margin:12px 2px 0;min-height:20px;line-height:1.5}.explain b{color:var(--ink)}.explain a{color:var(--navy);font-weight:700;text-decoration:none;border-bottom:1px solid #C9D3DE}
+.legend{display:flex;gap:16px;font-size:12px;color:var(--sub);margin-top:10px}.legend span{display:flex;align-items:center;gap:6px}
+/* side sheet */
+#scrim{position:fixed;inset:0;background:rgba(16,24,40,.22);opacity:0;pointer-events:none;transition:opacity .25s;z-index:50}#scrim.on{opacity:1;pointer-events:auto}
+#sheet{position:fixed;top:0;right:0;bottom:0;width:min(520px,100%);background:#fff;transform:translateX(100%);transition:transform .4s cubic-bezier(.32,.72,0,1);z-index:60;display:flex;flex-direction:column}#sheet.on{transform:none;box-shadow:-16px 0 48px rgba(16,24,40,.14)}
+#sheet header{padding:22px 26px 8px;display:flex;align-items:flex-start;gap:12px}#sheet header div{flex:1}#sheet h2{margin:0;font-size:22px;color:var(--navy)}#sheet header span{color:var(--sub);font-size:13px}.x{border:0;background:#F3F5F8;border-radius:50%;width:30px;height:30px;cursor:pointer;font-size:16px;color:var(--sub)}
+#sheet .body{padding:12px 26px 30px;overflow:auto}
+@media (max-width:820px){.stats{grid-template-columns:repeat(3,1fr)}.find{margin-left:0;width:100%}}
+@media (max-width:640px){nav b,.src{display:none}h1{font-size:32px}.wrap{padding:36px 16px 72px}nav .in{padding:10px 16px}.stats{grid-template-columns:1fr 1fr}.board{padding:16px}.bhead{justify-content:space-between}.bhead p{order:3;flex-basis:100%}.fbar{gap:2px;height:80px}.cells{grid-template-columns:repeat(auto-fill,minmax(96px,1fr))}}
+@media (prefers-reduced-motion:reduce){.seg,.peek{transition:none}}
+</style><style id="shared"></style></head><body>
+<nav><div class="in"><img id="logo" alt="" hidden><b>Device experience</b><span id="fleetname"></span><span class="sp"></span><button class="k" id="openK">Search <kbd>⌘K</kbd></button></div></nav>
+<div class="wrap">
+<div class="eyebrow" id="eyebrow"></div>
+<h1><span class="r" id="big"></span> of <span id="tot"></span> PCs need attention.</h1>
+<p class="lede" id="lede"></p>
+<div class="stats">
+ <div class="stat"><small>PCs reporting</small><div class="n" id="k1"></div><div class="f" id="f1"></div></div>
+ <div class="stat"><small>Need attention</small><div class="n r" id="k2"></div><div class="f"><span id="f2"></span><span id="s2"></span></div></div>
+ <div class="stat"><small>Incomplete</small><div class="n" id="k3"></div><div class="f">metric missing</div></div>
+ <div class="stat link" id="appsBox" tabindex="0" role="button"><small>App crashes, 7 d ›</small><div class="n" id="k4"></div><div class="f"><span>all PCs</span><span id="s4"></span></div></div>
+ <div class="stat"><small>Median boot</small><div class="n" id="k5"></div><div class="f">seconds</div></div>
+ <div class="stat link" id="polBox" tabindex="0" role="button"><small>Policies failing ›</small><div class="n" id="k6"></div><div class="f" id="f6"></div></div>
+</div>
+<section class="board" id="board">
+ <div class="bhead"><h2>Every PC</h2><p>One bar per PC, problems first. Point at a bar to preview it, select it for everything Fleet knows.</p><div class="toggle"><button class="on" data-v="strip">Bars</button><button data-v="grid">Tiles</button></div></div>
+ <div class="fbar" id="strip"><div class="peek" id="peek"></div></div>
+ <div class="cells" id="cells"></div>
+ <div class="legend"><span><span class="dot needs_attention"></span>Needs attention</span><span><span class="dot incomplete"></span>Incomplete</span><span><span class="dot good"></span>Good</span></div>
+ <div class="causes" id="causes"></div>
+ <p class="explain" id="explain"></p>
+</section>
+</div>
+<div id="scrim"></div><aside id="sheet" role="dialog" aria-modal="true"><header><div><h2 id="sh"></h2><span id="ss"></span></div><button class="x" onclick="closeS()" aria-label="Close">×</button></header><div class="body" id="sb"></div></aside>
+<script>const DATA=/*DATA*/;</script><script>/* Labels for the report's reason codes. Live data: status and reasons come from the
+   report itself (dex_status / reasons), so thresholds live in one place (your gitops repo).
+   Sample data: the thresholds below (as tuned 2026-11-04, PR #331) work them out. */
+const RULES = [
+  {code:'bsod', k:'bsod_30d', t:'Blue screens', test:v=>v>0, fmt:v=>v+' in 30 d', policy:'DEX - No blue screens in 30 days'},
+  {code:'unexpected_shutdown', k:'unexpected_shutdowns_30d', t:'Unexpected shutdowns', test:v=>v>=3, fmt:v=>v+' in 30 d'},
+  {code:'app_crashes', k:'app_crashes_7d', t:'App crashes', test:v=>v>=10, fmt:v=>v+' in 7 d'},
+  {code:'app_hangs', k:'app_hangs_7d', t:'App hangs', test:v=>v>=10, fmt:v=>v+' in 7 d'},
+  {code:'slow_boot', k:'boot_s', t:'Slow boot', test:v=>v>120, fmt:v=>v+' s', missingOk:true},
+  {code:'slow_profile_load', k:'profile_load_s', t:'Slow profile load', test:v=>v>30, fmt:v=>v+' s'},
+  {code:'not_restarted_14d', k:'uptime_days', t:'Not restarted', test:v=>v>14, fmt:v=>v+' days up', policy:'DEX - Restarted in the last 14 days'},
+  {code:'low_disk', k:'c_free_pct', t:'Low disk space', test:v=>v<10, fmt:v=>v+'% free', policy:'DEX - Disk space above 10% on C:'},
+  {code:'battery_worn', k:'battery_health_pct', t:'Worn battery', test:v=>v<80, fmt:v=>v+'% of design', missingOk:true, policy:'DEX - Battery health above 80%'},
+  {code:'updates_stale', k:'days_since_update', t:'Updates behind', test:v=>v>45, fmt:v=>v+' days', policy:'DEX - Windows updates in the last 45 days'},
+];
+const CONTEXT = [  /* reasons older report versions still emit; shown, never thresholded here */
+  {code:'boot_degraded', k:'boot_degraded', t:'Slower boot than usual', fmt:()=>'Windows flagged it'},
+  {code:'reboot_pending', k:'reboot_pending', t:'Restart pending', fmt:()=>'for updates'}];
+function assess(h){
+  if(h.dex_status){  /* live: trust the report */
+    const all=[...RULES,...CONTEXT];
+    h.reasons=(h.reason_codes||[]).map(c=>{const r=all.find(x=>x.code===c)||{code:c,k:null,t:c.replace(/_/g,' '),fmt:()=>''};return {...r,v:r.k?h[r.k]:null};});
+    h.unknown=(h.unknown_codes||[]).map(k=>{const r=RULES.find(x=>x.k===k);return r?r.t:k.replace(/_/g,' ');});
+    h.status=h.dex_status; return h;
+  }
+  const reasons=[], unknown=[];
+  for(const r of RULES){ const v=h[r.k];
+    if(v==null){ if(!r.missingOk) unknown.push(r.t); continue; }
+    if(r.test(v)) reasons.push({...r, v}); }
+  h.reasons=reasons; h.unknown=unknown;
+  h.status = reasons.length ? 'needs_attention' : unknown.length ? 'incomplete' : 'good';
+  return h;
+}
+DATA.hosts.forEach(assess);
+const STATUS_LABEL={needs_attention:'Needs attention', incomplete:'Incomplete', good:'Good'};
+const POLICIES = DATA.policies || RULES.filter(r=>r.policy).map(r=>({name:r.policy, failing:DATA.hosts.filter(h=>h.reasons.some(x=>x.k===r.k)).length}));
+function copyText(t,desc){try{navigator.clipboard.writeText(t).then(()=>toast('Copied',desc||t),()=>toast('Could not copy',t));}catch(e){toast('Could not copy',t)}}
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmtSeen=m=>m<60?m+' min ago':Math.round(m/60)+' h ago';
+/* NumberFlow-style roll: each digit is a vertical strip that slides to its value */
+function rollNumber(el, value){
+  const s=String(value); el.innerHTML='';el.setAttribute('aria-label',s);
+  [...s].forEach((ch,i)=>{
+    if(!/\d/.test(ch)){const sp=document.createElement('span');sp.textContent=ch;el.appendChild(sp);return;}
+    const w=document.createElement('span');w.className='roll';
+    const strip=document.createElement('span');strip.className='strip';
+    strip.innerHTML=[0,1,2,3,4,5,6,7,8,9].map(d=>'<span>'+d+'</span>').join('');
+    w.appendChild(strip);el.appendChild(w);
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{strip.style.transitionDelay=(i*60)+'ms';strip.style.transform='translateY(-'+ch+'0%)';}));
+  });
+}
+const ROLL_CSS='.roll{display:inline-block;height:1em;overflow:hidden;line-height:1em;vertical-align:top}.roll .strip{display:flex;flex-direction:column;transition:transform .9s cubic-bezier(.2,.8,.2,1)}.roll .strip span{height:1em}';
+/* Sonner-style stacked toasts */
+function toast(title, desc){
+  let box=document.getElementById('toaster');
+  if(!box){box=document.createElement('ol');box.id='toaster';document.body.appendChild(box);}
+  const t=document.createElement('li');t.className='toast';t.innerHTML='<b>'+esc(title)+'</b>'+(desc?'<span>'+esc(desc)+'</span>':'');
+  box.prepend(t);requestAnimationFrame(()=>t.classList.add('in'));
+  setTimeout(()=>{t.classList.remove('in');t.classList.add('out');setTimeout(()=>t.remove(),400)},3600);
+}
+const TOAST_CSS='#toaster{position:fixed;right:24px;bottom:24px;list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px;z-index:90;width:340px;max-width:calc(100vw - 32px)}.toast{background:#fff;border:1px solid #E4E7EC;border-radius:10px;box-shadow:0 8px 24px rgba(16,24,40,.12);padding:12px 14px;font-size:13px;display:flex;flex-direction:column;gap:2px;transform:translateY(16px);opacity:0;transition:all .35s cubic-bezier(.2,.8,.2,1)}.toast.in{transform:none;opacity:1}.toast.out{opacity:0;transform:translateY(8px) scale(.97)}.toast span{color:#5B6475}@media (max-width:600px){#toaster{right:16px;left:16px;width:auto}}';
+function spark(vals,w=96,hgt=24,stroke='#009CDE'){
+  if(!vals||vals.length<2) return '';
+  const max=Math.max(...vals,1),min=Math.min(...vals,0),st=w/(vals.length-1);
+  const pts=vals.map((v,i)=>(i*st).toFixed(1)+','+(hgt-2-((v-min)/(max-min||1))*(hgt-4)).toFixed(1)).join(' ');
+  return '<svg width="'+w+'" height="'+hgt+'" viewBox="0 0 '+w+' '+hgt+'" aria-hidden="true"><polyline fill="none" stroke="'+stroke+'" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" points="'+pts+'"/></svg>';
+}
+/* cmdk-style palette: hosts + actions, arrow keys, enter */
+function initPalette(onHost){
+  const ov=document.createElement('div');ov.id='cmdk';ov.hidden=true;
+  ov.innerHTML='<div class="cmdk-box" role="dialog" aria-label="Search"><input id="cmdk-in" placeholder="Search PCs, users, apps, or type a command…" autocomplete="off"><div id="cmdk-list" role="listbox"></div><div class="cmdk-foot"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>↵</kbd> open</span><span><kbd>esc</kbd> close</span></div></div>';
+  document.body.appendChild(ov);
+  const inp=ov.querySelector('input'),list=ov.querySelector('#cmdk-list');let items=[],sel=0;
+  const actions=[{label:'Refresh: copy the deckhand command',hint:'Action',run:()=>copyText('deckhand dex','Run it in Terminal to rebuild this page with fresh data')},
+    {label:'Show only PCs that need attention',hint:'Filter',run:()=>window.setFilter&&setFilter('needs_attention')},
+    {label:'Copy PC list as CSV',hint:'Action',run:()=>copyText(['PC,user,status,reasons'].concat(DATA.hosts.map(h=>[h.host,h.user||'',h.status,'"'+h.reasons.map(r=>r.t).join('; ')+'"'].join(','))).join('\n'),DATA.hosts.length+' rows')}];
+  function render(){const q=inp.value.toLowerCase().trim();
+    const hs=DATA.hosts.filter(h=>!q||(h.host+' '+h.user+' '+h.model).toLowerCase().includes(q)).slice(0,7).map(h=>({label:h.host,sub:h.user+' · '+h.model,hint:STATUS_LABEL[h.status],st:h.status,run:()=>onHost(h)}));
+    const as=actions.filter(a=>!q||a.label.toLowerCase().includes(q));
+    items=[...hs,...as];sel=Math.min(sel,items.length-1);if(sel<0)sel=0;
+    list.innerHTML=(hs.length?'<div class="cmdk-group">PCs</div>':'')+hs.map((it,i)=>row(it,i)).join('')+(as.length?'<div class="cmdk-group">Actions</div>':'')+as.map((it,i)=>row(it,i+hs.length)).join('')+(items.length?'':'<div class="cmdk-empty">No results.</div>');
+    list.querySelectorAll('.cmdk-item').forEach(el=>{el.onclick=()=>pick(+el.dataset.i);el.onmousemove=()=>{sel=+el.dataset.i;mark()}});}
+  const row=(it,i)=>'<div class="cmdk-item'+(i===sel?' on':'')+'" data-i="'+i+'" role="option"><span class="dot '+(it.st||'act')+'"></span><span class="l">'+esc(it.label)+(it.sub?'<small>'+esc(it.sub)+'</small>':'')+'</span><span class="h">'+esc(it.hint)+'</span></div>';
+  function mark(){list.querySelectorAll('.cmdk-item').forEach(el=>el.classList.toggle('on',+el.dataset.i===sel));}
+  function pick(i){const it=items[i];close();it&&it.run();}
+  function open(){ov.hidden=false;inp.value='';sel=0;render();inp.focus();}
+  function close(){ov.hidden=true;}
+  inp.oninput=()=>{sel=0;render()};
+  inp.onkeydown=e=>{if(e.key==='ArrowDown'){sel=Math.min(sel+1,items.length-1);mark();e.preventDefault()}else if(e.key==='ArrowUp'){sel=Math.max(sel-1,0);mark();e.preventDefault()}else if(e.key==='Enter'){pick(sel)}};
+  ov.onclick=e=>{if(e.target===ov)close()};
+  document.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();ov.hidden?open():close()}else if(e.key==='Escape'&&!ov.hidden)close();});
+  return open;
+}
+const CMDK_CSS='#cmdk{position:fixed;inset:0;background:rgba(16,24,40,.28);backdrop-filter:blur(2px);z-index:80;display:flex;justify-content:center;padding:12vh 16px 0}#cmdk[hidden]{display:none}.cmdk-box{width:620px;max-width:100%;align-self:flex-start;background:#fff;border-radius:14px;border:1px solid #E4E7EC;box-shadow:0 24px 64px rgba(16,24,40,.22);overflow:hidden;animation:pop .18s ease-out}@keyframes pop{from{transform:scale(.97);opacity:0}}#cmdk-in{width:100%;border:0;border-bottom:1px solid #EEF0F3;padding:16px 18px;font:inherit;font-size:15px;outline:none}#cmdk-list{max-height:360px;overflow:auto;padding:6px}.cmdk-group{font-size:11px;color:#8A93A3;padding:10px 12px 4px;text-transform:uppercase;letter-spacing:.06em}.cmdk-item{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:8px;cursor:pointer;font-size:14px}.cmdk-item.on{background:#F1F6FB}.cmdk-item .l{flex:1;min-width:0;display:flex;flex-direction:column}.cmdk-item small{color:#8A93A3;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cmdk-item .h{font-size:12px;color:#8A93A3}.cmdk-empty{padding:24px;text-align:center;color:#8A93A3;font-size:14px}.cmdk-foot{display:flex;gap:16px;padding:9px 14px;border-top:1px solid #EEF0F3;font-size:12px;color:#8A93A3}kbd{font:inherit;font-size:11px;border:1px solid #E4E7EC;border-radius:4px;padding:0 5px;margin-right:3px;background:#F8F9FB;color:#5B6475}.dot{width:8px;height:8px;border-radius:50%;flex:none;background:#C9CED6}.dot.needs_attention{background:#B7312C}.dot.incomplete{background:#fff;border:1.5px dashed #8A93A3;width:7px;height:7px}.dot.good{background:#002E5D}.dot.act{background:#009CDE}';
+const GROUPS=[
+ ['Boot and sign-in',[['boot_s','Last full boot','s'],['boot_avg_30d_s','30-day average boot','s'],['profile_load_s','Profile load','s'],['explorer_start_s','Desktop ready','s'],['startup_apps','Startup apps',''],['boot_degraded','Windows flagged slow boot','bool']]],
+ ['Stability',[['bsod_30d','Blue screens, 30 d',''],['unexpected_shutdowns_30d','Unexpected shutdowns, 30 d',''],['app_crashes_7d','App crashes, 7 d',''],['app_hangs_7d','App hangs, 7 d','']]],
+ ['Upkeep',[['uptime_days','Days since restart',''],['reboot_pending','Restart pending for updates','bool'],['days_since_update','Days since monthly update',''],['os_release','Windows',''],['os_build','Build','']]],
+ ['Hardware',[['model','Model',''],['ram_gb','Memory','GB'],['c_free_gb','Free on C:','GB'],['c_free_pct','Free on C:','%'],['battery_health_pct','Battery health','%'],['battery_cycles','Battery cycles',''],['top_memory_process','Top memory use',''],['top_memory_process_mb','Its memory','MB']]]];
+function detailHTML(h){
+  const flagged=new Set(h.reasons.map(r=>r.k));
+  const val=(k,u)=>{const v=h[k];if(v==null)return '<span class="muted">Not reported</span>';if(u==='bool')return v?'Yes':'No';return esc(v)+(u&&u!=='%'?' '+u:u);};
+  let s='';
+  if(h.reasons.length) s+='<div class="callout warn"><b>Needs attention</b><ul>'+h.reasons.map(r=>'<li>'+esc(r.t)+': '+esc(r.fmt(r.v))+'</li>').join('')+'</ul></div>';
+  else if(h.unknown.length) s+='<div class="callout info"><b>Incomplete</b><span>Fleet could not read '+esc(h.unknown.join(', ').toLowerCase())+'.</span></div>';
+  else s+='<div class="callout info"><b>Good</b><span>No thresholds crossed.</span></div>';
+  if(h.crash_trend||h.boot_trend) s+='<div class="dtrend"><div><small>App crashes, last 14 days</small>'+spark(h.crash_trend,220,40)+'</div><div><small>Boot time, last 14 boots</small>'+spark(h.boot_trend,220,40,'#002E5D')+'</div></div>';
+  for(const [g,rows] of GROUPS){s+='<h4>'+g+'</h4><dl>'+rows.map(([k,l,u])=>'<div class="'+(flagged.has(k)?'flag':'')+'"><dt>'+l+'</dt><dd>'+val(k,u)+'</dd></div>').join('')+'</dl>';}
+  const url=DATA.fleet_url&&h.id?DATA.fleet_url+'/hosts/'+h.id:null;
+  s+='<div class="actions">'+(url?'<a class="btn primary" href="'+esc(url)+'" target="_blank" rel="noopener">Open in Fleet</a>':'')+'<button class="btn" onclick="copyText(\'deckhand refetch '+h.host+'\')">Copy refetch command</button><button class="btn" onclick="copyText(\'deckhand host '+h.host+'\')">Copy host command</button></div>';
+  return s;
+}
+const DETAIL_CSS='.callout{border-radius:10px;padding:12px 14px;font-size:13px;display:flex;flex-direction:column;gap:4px;margin-bottom:16px}.callout ul{margin:2px 0 0;padding-left:18px}.callout.warn{background:#FBEFEF;color:#7E1418}.callout.info{background:#E8F5FC;color:#0B4A6B}.dtrend{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:8px}.dtrend small{display:block;color:#8A93A3;font-size:11px;margin-bottom:4px}.dtrend svg{width:100%;height:40px}h4{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#8A93A3;margin:20px 0 6px;font-weight:600}dl{margin:0;display:grid;grid-template-columns:1fr 1fr;gap:0 16px}dl div{display:flex;justify-content:space-between;gap:8px;padding:7px 0;border-bottom:1px solid #F0F2F5;font-size:13px}dl dt{color:#5B6475}dl dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}dl .flag dd{color:#B7312C;font-weight:700}.muted{color:#A0A7B4}.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px}.btn{text-decoration:none;display:inline-block;font:inherit;font-size:13px;border:1px solid #DDE1E7;background:#fff;border-radius:8px;padding:8px 12px;cursor:pointer;color:#002E5D}.btn:hover{background:#F5F7FA}.btn.primary{background:#002E5D;color:#fff;border-color:#002E5D}.btn.primary:hover{background:#00244a}@media (max-width:600px){dl{grid-template-columns:1fr}.dtrend{grid-template-columns:1fr}}';
+</script>
+<script>
+document.getElementById('shared').textContent=ROLL_CSS+TOAST_CSS+CMDK_CSS+DETAIL_CSS;
+const H=DATA.hosts,cnt=s=>H.filter(h=>h.status===s).length,na=cnt('needs_attention'),inc=cnt('incomplete'),good=cnt('good');
+const ord={needs_attention:0,incomplete:1,good:2};
+const S=H.slice().sort((a,b)=>ord[a.status]-ord[b.status]||b.reasons.length-a.reasons.length);
+rollNumber(big,na);tot.textContent=H.length;
+/* header, all worked out from the data */
+if(DATA.logo){logo.src=DATA.logo;logo.hidden=false;logo.alt='Logo';}
+fleetname.textContent=DATA.fleet||'';
+if(DATA.source==='sample')fleetname.insertAdjacentHTML('afterend','<span class="src">sample data</span>');
+{const g=new Date(DATA.generated);eyebrow.textContent=g.toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long'})+' · from Fleet at '+g.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})+' · report “'+DATA.report+'”';}
+f1.textContent=DATA.team_hosts?'of '+DATA.team_hosts+' in '+DATA.fleet:(DATA.fleet||'')+', in the report';
+{const t=DATA.trend.needs_attention||[];f2.textContent=t.length>1?'was '+t[0]+' on '+(DATA.trend.dates?DATA.trend.dates[0].slice(5):'day 1'):'trend builds daily';}
+f6.textContent='of '+POLICIES.length+', users see these';
+function lc(t){return t.charAt(0).toLowerCase()+t.slice(1)}
+{const counts={};H.forEach(h=>h.reasons.forEach(r=>counts[r.t]=(counts[r.t]||0)+1));
+ const top=Object.entries(counts).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([t,n])=>lc(t)+' ('+n+')');
+ const list=top.length>1?top.slice(0,-1).join(', ')+' and '+top[top.length-1]:top[0];
+ lede.textContent=(top.length?'The most common causes are '+list+'. ':'Nothing needs attention right now. ')+good+' PC'+(good===1?' is':'s are')+' fine'+(inc?', and '+inc+' did not report every metric.':'.');}
+rollNumber(k1,H.length);rollNumber(k2,na);rollNumber(k3,inc);rollNumber(k4,H.reduce((a,h)=>a+h.app_crashes_7d,0));
+{const b=H.map(h=>h.boot_s).filter(v=>v!=null).sort((a,b)=>a-b);rollNumber(k5,b[Math.floor(b.length/2)]);}
+rollNumber(k6,POLICIES.filter(p=>p.failing).length);
+s2.innerHTML=spark(DATA.trend.needs_attention,56,16,'#B61F24');s4.innerHTML=spark(DATA.trend.crashes,56,16);
+/* causes */
+const blurb={'App crashes':'ten or more app crashes in a week, usually one app.','App hangs':'apps stopped responding ten or more times this week.','Blue screens':'Windows crashed; details are in the on-demand crash events report.','Unexpected shutdowns':'three or more hard power-offs or resets in 30 days.','Slow boot':'the last full boot took over two minutes.','Slow profile load':'sign-in spent over 30 seconds loading the profile.','Not restarted':'up for more than 14 days, so updates cannot finish.','Low disk space':'under 10% free on C:, which blocks Windows updates.','Worn battery':'the battery holds under 80% of its designed charge.','Updates behind':'the monthly Windows update is more than 45 days old.'};
+const sev=['Blue screens','App crashes','Unexpected shutdowns','App hangs','Low disk space','Updates behind','Slow profile load','Slow boot','Not restarted','Worn battery'];
+const byR={};H.forEach(h=>h.reasons.forEach(r=>(byR[r.t]=byR[r.t]||[]).push(h)));
+let cause=null,query='';
+const match=h=>(!cause||h.reasons.some(r=>r.t===cause))&&(!query||(h.host+h.user+h.model).toLowerCase().includes(query));
+causes.innerHTML=sev.filter(t=>byR[t]).map(t=>'<button class="cause" data-c="'+t+'"><i>'+byR[t].length+'</i>'+t+'</button>').join('')+'<label class="find"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#8A93A3" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="q" placeholder="Find a PC or user"></label>';
+const ok=RULES.filter(r=>!byR[r.t]).map(r=>r.t.toLowerCase());
+function explainText(){
+ if(cause){const hs=byR[cause];return '<b>'+cause+'</b>: '+blurb[cause]+' '+hs.map(h=>{const r=h.reasons.find(x=>x.t===cause);return '<a href="#" data-h="'+h.host+'">'+h.host+'</a> ('+esc(r.fmt(r.v))+')'}).join(', ')+'.';}
+ if(query){const n=H.filter(match).length;return n+' PC'+(n===1?'':'s')+' match.';}
+ return 'Select a cause to light up its PCs. Nothing crossed the line for '+(ok.length?ok.join(' or '):'any other check')+'.';}
+function apply(){
+ document.querySelectorAll('.seg,.cell').forEach(el=>el.classList.toggle('dim',!match(H.find(h=>h.host===el.dataset.h))));
+ document.querySelectorAll('.cause').forEach(b=>b.classList.toggle('on',b.dataset.c===cause));
+ explain.innerHTML=explainText();
+}
+causes.onclick=e=>{const b=e.target.closest('.cause');if(!b)return;cause=cause===b.dataset.c?null:b.dataset.c;apply();};
+document.getElementById('q').oninput=e=>{query=e.target.value.toLowerCase().trim();apply();};
+/* bars */
+const short=h=>h.reasons.length?h.reasons.map(r=>r.t).join(', '):h.unknown.length?'Missing data':'';
+strip.insertAdjacentHTML('beforeend',S.map(h=>'<button class="seg '+h.status+'" data-h="'+h.host+'" aria-label="'+h.host+', '+STATUS_LABEL[h.status]+'"><span class="lb">'+h.host.split('-').pop()+'</span></button>').join(''));
+cells.innerHTML=S.map(h=>'<button class="cell '+h.status+'" data-h="'+h.host+'"><b>'+h.host+'</b><span>'+esc(h.user)+'</span>'+(short(h)?'<span class="why">'+esc(short(h))+'</span>':'')+'</button>').join('');
+const segs=[...strip.querySelectorAll('.seg')];
+function peekAt(seg){const h=H.find(x=>x.host===seg.dataset.h);
+ const v=(k,u)=>h[k]==null?'—':h[k]+(u||''),hot=k=>h.reasons.some(r=>r.k===k)?' class="r"':'';
+ peek.innerHTML='<b>'+h.host+'</b><div class="u">'+esc(h.user)+' · '+esc(h.model)+' · '+fmtSeen(h.last_seen_min)+'</div>'+(h.reasons.length?'<ul>'+h.reasons.map(r=>'<li>● '+esc(r.t)+': '+esc(r.fmt(r.v))+'</li>').join('')+'</ul>':h.unknown.length?'<ul style="color:#5B6475"><li>Could not read '+esc(h.unknown.join(', ').toLowerCase())+'</li></ul>':'')+
+ '<div class="m"><span><b'+hot('app_crashes_7d')+'>'+h.app_crashes_7d+'</b>crashes 7 d</span><span><b'+hot('boot_s')+'>'+v('boot_s',' s')+'</b>last boot</span><span><b'+hot('uptime_days')+'>'+h.uptime_days+'</b>days up</span><span><b'+hot('c_free_pct')+'>'+v('c_free_pct','%')+'</b>C: free</span><span><b'+hot('days_since_update')+'>'+h.days_since_update+'</b>update age</span><span><b'+hot('battery_health_pct')+'>'+v('battery_health_pct','%')+'</b>battery</span></div><div class="hint">Select for full detail</div>';
+ const sr=strip.getBoundingClientRect(),r=seg.getBoundingClientRect();let x=r.left-sr.left+r.width/2-135;x=Math.max(0,Math.min(x,sr.width-270));
+ peek.style.left=x+'px';peek.style.bottom='calc(100% + 6px)';peek.classList.add('on');}
+strip.addEventListener('pointermove',e=>{if(e.pointerType!=='mouse')return;
+ let best=null,bd=1e9;segs.forEach(s=>{const r=s.getBoundingClientRect(),c=r.left+r.width/2,d=Math.abs(e.clientX-c),k=Math.max(0,1-d/110);s.style.flexGrow=1+k*3.2;s.style.height=(40+k*32)+'px';s.classList.toggle('big',k>.75);if(d<bd){bd=d;best=s}});
+ if(best)peekAt(best);});
+strip.addEventListener('pointerleave',()=>{segs.forEach(s=>{s.style.flexGrow='';s.style.height='';s.classList.remove('big')});peek.classList.remove('on');});
+document.querySelectorAll('.toggle button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.toggle button').forEach(x=>x.classList.toggle('on',x===b));board.classList.toggle('grid',b.dataset.v==='grid');});
+document.addEventListener('click',e=>{const t=e.target.closest('[data-h]');if(t){e.preventDefault();openHost(H.find(h=>h.host===t.dataset.h));}});
+function openHost(h){sh.textContent=h.host;ss.textContent=h.user+' · '+h.model+' · seen '+fmtSeen(h.last_seen_min);sb.innerHTML=detailHTML(h);sheet.classList.add('on');scrim.classList.add('on');}
+function openPanel(title,sub,html){sh.textContent=title;ss.textContent=sub;sb.innerHTML=html;sheet.classList.add('on');scrim.classList.add('on');}
+function openApps(){const a=DATA.apps||[];openPanel('Top crashing apps','Last 7 days, added up across '+H.length+' PCs',a.length?'<div class="list2">'+a.map(x=>'<div><span>'+esc(x.app)+'<small>'+esc([x.module,x.version].filter(Boolean).join(' · '))+'</small></span><b>'+x.crashes+' <span class="muted" style="font-weight:400">on '+x.hosts+' PC'+(x.hosts===1?'':'s')+'</span></b></div>').join('')+'</div>':'<p class="muted">'+esc(DATA.apps_note||'No app crashes reported.')+'</p>');}
+function openPols(){openPanel('DEX policies','Users see these in Fleet Desktop (My device)','<div class="list2">'+POLICIES.map(p=>'<div><span>'+esc(p.name)+'</span><b class="'+(p.failing?'r':'')+'">'+(p.failing?p.failing+' failing':'All pass')+'</b></div>').join('')+'</div>');}
+[[appsBox,openApps],[polBox,openPols]].forEach(([el,fn])=>{el.onclick=fn;el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();fn()}}});
+function closeS(){sheet.classList.remove('on');scrim.classList.remove('on');}
+scrim.onclick=closeS;document.addEventListener('keydown',e=>{if(e.key==='Escape')closeS()});
+window.setFilter=x=>{cause=null;query='';document.getElementById('q').value='';apply();board.scrollIntoView({behavior:'smooth'})};
+document.getElementById('openK').onclick=initPalette(openHost);
+apply();
+</script></body></html>

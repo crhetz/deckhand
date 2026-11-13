@@ -1,0 +1,120 @@
+"""Settings for deckhand.
+
+Order (later wins): built-in defaults < config file < environment variables.
+  macOS / Linux: ~/.config/deckhand/config.json  (XDG_CONFIG_HOME honored)
+  Windows:       %APPDATA%\\deckhand\\config.json
+  DECKHAND_CONFIG points at another file.
+
+Environment variables are DECKHAND_* (DECKHAND_FLEET_URL, ...). Unknown keys in the file are
+an error, not ignored: a typo should never silently fall back to a default.
+
+Nothing organization-specific is built in: fleet_url and default_fleet start empty, and the
+working folders live under DECKHAND_ROOT (default ~/deckhand). Put your organization's values
+in the config file.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from dataclasses import dataclass, fields
+from pathlib import Path
+
+HOME = Path.home()
+
+
+def _root() -> Path:
+    return Path(os.environ.get("DECKHAND_ROOT", str(HOME / "deckhand")))
+
+
+DEFAULTS = {
+    "fleet_url": "",          # e.g. https://example.cloud.fleetdm.com (required for anything that talks to Fleet)
+    "default_fleet": "",      # fleet (team) used when --fleet is not given
+    "browser": "Microsoft Edge",
+    "repo": str(_root() / "gitops"),        # your fleetctl gitops repo clone (ship, push, preflight, check)
+    "tools_dir": str(_root() / "tools"),
+    "diag_dir": str(_root() / "diag"),
+    "log_dir": str(_root() / "logs"),
+    "cache_dir": str(_root() / ".cache"),
+    "logo": "none",           # deckhand dex header: "none" or the path to an image
+    "branch_prefix": "deckhand/",           # branches made by ship / push
+    "check_script": "",       # repo-relative Python script run by preflight and check (e.g. ci/check.py)
+    "lint_script": "",        # repo-relative PowerShell lint script; empty = the bundled one
+}
+ENV = {k: "DECKHAND_" + k.upper() for k in DEFAULTS}
+ENV.update({"tools_dir": "DECKHAND_TOOLS"})
+OPTIONAL_EMPTY = {"fleet_url", "default_fleet", "check_script", "lint_script"}  # may be "" in the file
+
+
+class ConfigError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Config:
+    fleet_url: str
+    default_fleet: str
+    browser: str
+    repo: str
+    tools_dir: str
+    diag_dir: str
+    log_dir: str
+    cache_dir: str
+    logo: str
+    branch_prefix: str
+    check_script: str
+    lint_script: str
+    source: dict  # key -> "default" | "<config file path>" | "$ENV_NAME"
+
+    def host_url(self, host_id) -> str:
+        return "%s/hosts/%s" % (self.fleet_url, host_id)
+
+
+def config_path(env=None) -> Path:
+    env = os.environ if env is None else env
+    if env.get("DECKHAND_CONFIG"):
+        return Path(env["DECKHAND_CONFIG"])
+    if sys.platform == "win32":
+        base = Path(env.get("APPDATA") or (HOME / "AppData" / "Roaming"))
+    else:
+        base = Path(env.get("XDG_CONFIG_HOME") or (HOME / ".config"))
+    return base / "deckhand" / "config.json"
+
+
+def _local_http(url: str) -> bool:
+    """Plain http is allowed only to this computer (the tests' fake Fleet)."""
+    for h in ("http://127.0.0.1", "http://localhost"):
+        if url == h or url.startswith(h + ":") or url.startswith(h + "/"):
+            return True
+    return False
+
+
+def load(env=None, path: Path | None = None) -> Config:
+    env = os.environ if env is None else env
+    path = path or config_path(env)
+    values = dict(DEFAULTS)
+    source = {k: "default" for k in DEFAULTS}
+    if path.is_file():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            raise ConfigError("%s is not valid JSON: %s" % (path, e)) from e
+        if not isinstance(data, dict):
+            raise ConfigError("%s must hold a JSON object like {\"fleet_url\": \"https://example.cloud.fleetdm.com\"}" % path)
+        unknown = sorted(set(data) - set(DEFAULTS))
+        if unknown:
+            raise ConfigError("%s has unknown setting(s): %s. Known: %s" % (path, ", ".join(unknown), ", ".join(DEFAULTS)))
+        for k, v in data.items():
+            if not isinstance(v, str) or (not v.strip() and k not in OPTIONAL_EMPTY):
+                raise ConfigError("%s: %s must be a non-empty string" % (path, k))
+            values[k], source[k] = v, str(path)
+    for k, name in ENV.items():
+        if env.get(name):
+            values[k], source[k] = env[name], "$" + name
+    values["fleet_url"] = values["fleet_url"].rstrip("/")
+    if values["fleet_url"] and not (values["fleet_url"].startswith("https://") or _local_http(values["fleet_url"])):
+        raise ConfigError("fleet_url must start with https:// (got %r from %s)" % (values["fleet_url"], source["fleet_url"]))
+    for k in ("repo", "tools_dir", "diag_dir", "log_dir", "cache_dir"):
+        values[k] = os.path.expanduser(values[k])
+    names = {f.name for f in fields(Config)} - {"source"}
+    return Config(source=source, **{k: values[k] for k in names})

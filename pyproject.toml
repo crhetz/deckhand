@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "deckhand"
+version = "2.0.0.dev4"
+description = "deckhand: admin tools for Fleet (fleetdm.com), one CLI for macOS and Windows"
+requires-python = ">=3.9"
+dependencies = ["PyYAML>=6.0"]   # pre-flight repo checks read the gitops YAML
+
+[project.optional-dependencies]
+tui = ["textual>=0.80"]    # only `deckhand tui` needs it
+dev = ["ruff>=0.8", "textual>=0.80"]
+
+[project.scripts]
+deckhand = "deckhand.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+deckhand = ["completions/*", "data/*"]
+
+[tool.ruff]
+line-length = 140
+target-version = "py39"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP"]
+ignore = ["E501", "UP031", "E741", "E731"]
