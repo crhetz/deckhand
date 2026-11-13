@@ -40,7 +40,7 @@ from pathlib import Path
 
 from . import browser, secrets, tidy
 from .api import FleetError
-from .ui import Abort
+from .ui import Abort, is_terminal
 
 PLACEHOLDER = "deckhand-dry-run-placeholder"
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -568,7 +568,7 @@ def pick_folder(app, want):
     u.header("Ready to ship")
     for n, r in enumerate(ready, 1):
         u._e("  %s%2d%s  %-34s %s%s  %dd%s" % (u.CYN, n, u.R, r["dir"].name, r["title"] or "(no title)", u.D, r["days"], u.R))
-    if not u.stdin.isatty():
+    if not is_terminal(u.stdin):
         u.die("Picking needs a terminal.", "Name the folder: deckhand ship <name>")
     u.err.write("%s?%s Which one? %s[1-%d]%s " % (u.CYN + u.B, u.R, u.D, len(ready), u.R))
     u.err.flush()

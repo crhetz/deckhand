@@ -20,7 +20,7 @@ from pathlib import Path
 
 from . import __version__, browser, config, render, secrets
 from .api import Fleet, FleetError, host_name, quote
-from .ui import UI, Abort, duration, size
+from .ui import UI, Abort, duration, is_terminal, size
 
 COMMANDS = ["host", "hosts", "tui", "open", "refetch", "dex", "run", "install", "diag", "scripts", "labels", "ship", "push",
             "preflight", "check", "sync", "tidy", "upload", "login", "doctor", "completion", "version", "help"]
@@ -699,7 +699,7 @@ class App:
         u = self.ui
         for n, it in enumerate(items, 1):
             u._e("  %s%2d%s  %s" % (u.CYN, n, u.R, label(it)))
-        if not u.stdin.isatty():
+        if not is_terminal(u.stdin):
             u.die("Pick needs a terminal.", "Pass the name on the command line.")
         u.err.write("%s?%s %s %s[1-%d]%s " % (u.CYN + u.B, u.R, q, u.D, len(items), u.R))
         u.err.flush()
@@ -901,7 +901,7 @@ class App:
             self.ui.die("deckhand tui needs Textual, which is not installed.",
                         "Install it with deckhand:  pipx install --force \"deckhand[tui] @ git+<repo url>\"",
                         "Or into this Python:  %s -m pip install textual" % sys.executable)
-        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        if not (is_terminal(sys.stdin) and is_terminal(sys.stdout)):
             self.ui.die("deckhand tui needs a terminal window.", "Run it in Terminal, not in a pipe or script.")
         from . import tui
         return tui.main(self.cfg)
@@ -918,7 +918,7 @@ class App:
         u.header("Save your Fleet API token")
         u.dim("  Get one in Fleet: avatar %s My account %s Get API token" % (u.S["menu"], u.S["menu"]))
         u.dim("  It is saved in %s and never shown." % secrets.store_name())
-        if not sys.stdin.isatty():
+        if not is_terminal(sys.stdin):
             u.die("deckhand login needs a terminal to ask for the token.", "Run it from a terminal window.")
         tok = getpass.getpass("Paste the token (hidden): ").strip()
         if not tok:

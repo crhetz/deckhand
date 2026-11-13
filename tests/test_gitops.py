@@ -109,7 +109,8 @@ class GitopsTests(unittest.TestCase):
         env.update(extra or {})
         cmd = [sys.executable, "-m", "deckhand", *args]
         if answer is None:
-            p = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+            p = subprocess.run(cmd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                               timeout=120, stdin=subprocess.DEVNULL)
             return p.returncode, p.stdout + p.stderr
         from ptyhelper import run_pty
         out, err, rc = run_pty(cmd, env, answer, str(self.tmp))

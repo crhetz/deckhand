@@ -138,7 +138,7 @@ class UI:
     # --- prompts -----------------------------------------------------------------
     def confirm(self, question):
         """y/N: True only for y or yes. Enter, anything else, or no terminal = no. Never a silent yes."""
-        if not _isatty(self.stdin):
+        if not is_terminal(self.stdin):
             self.die("This needs a yes from you, and there is no terminal to ask on.",
                      "Run it from a terminal window (not in a pipe or script). Nothing was done.")
         self.err.write("%s?%s %s %s[y/N]%s " % (self.YEL + self.B, self.R, question, self.D, self.R))
@@ -163,6 +163,24 @@ def _isatty(stream):
     try:
         return stream.isatty()
     except (AttributeError, ValueError):
+        return False
+
+
+def is_terminal(stream):
+    """True only for a real terminal a person can answer on. On Windows, isatty() is also
+    True for NUL (stdin from /dev/null, a scheduled task, CI), so the console is asked too."""
+    if not _isatty(stream):
+        return False
+    if sys.platform != "win32":
+        return True
+    try:  # pragma: no cover - Windows only
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+        handle = msvcrt.get_osfhandle(stream.fileno())
+        mode = wintypes.DWORD()
+        return bool(ctypes.windll.kernel32.GetConsoleMode(wintypes.HANDLE(handle), ctypes.byref(mode)))
+    except (AttributeError, OSError, ValueError):
         return False
 
 
