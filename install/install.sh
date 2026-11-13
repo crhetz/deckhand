@@ -13,13 +13,14 @@ src="${1:-}"
 here="$(cd "$(dirname "$0")" && pwd)"
 editable=""
 if [ -z "$src" ]; then
-  src="$(ls -t "$here"/deckhand-*.whl 2>/dev/null | sed -n 1p)"
+  src="$( (ls -t "$here"/deckhand-*.whl 2>/dev/null || true) | sed -n 1p)"  # none is fine: see below
   if [ -z "$src" ] && [ -f "$here/../pyproject.toml" ]; then
-    # Run from a clone of the deckhand repo: install that folder, editable, so the tool you run
-    # is exactly what is in the repo (edit or git pull, no reinstall).
-    src="$(cd "$here/.." && pwd)"; editable="--editable"
+    # Run from inside a deckhand folder. In a git clone it is installed editable, so the tool you
+    # run is exactly what is in the clone (git pull, no reinstall); a ZIP copy is copied in.
+    src="$(cd "$here/.." && pwd)"
+    if git -C "$src" rev-parse --is-inside-work-tree >/dev/null 2>&1; then editable="--editable"; fi
   fi
-  [ -n "$src" ] || die "No deckhand-*.whl next to this script. Pass one: bash install.sh <wheel or git+https://...>"
+  [ -n "$src" ] || die "This script is not inside a deckhand folder. Pass one: bash install.sh <folder, wheel or git+https://...>"
 fi
 
 say "1/4 Python"
@@ -35,11 +36,13 @@ say "3/4 deckhand (with the TUI)"
 if [ -d "$src" ]; then spec="$src[tui]"
 else case "$src" in *.whl) spec="$src[tui]" ;; *) spec="deckhand[tui] @ $src" ;; esac; fi
 python3 -m pipx install --force $editable "$spec" || die "pipx could not install deckhand"
-"$HOME/.local/bin/deckhand" --no-color version | sed -n 1p
+bindir="$(python3 -m pipx environment --value PIPX_BIN_DIR 2>/dev/null | tail -n 1)"
+[ -x "$bindir/deckhand" ] || die "pipx finished but $bindir/deckhand is not there. Run: python3 -m pipx list"
+"$bindir/deckhand" --no-color version | sed -n 1p
 
 say "4/4 zsh tab completion"
 mkdir -p "$HOME/.zfunc"
-"$HOME/.local/bin/deckhand" completion zsh > "$HOME/.zfunc/_deckhand"
+"$bindir/deckhand" completion zsh > "$HOME/.zfunc/_deckhand"
 grep -q 'fpath=(~/.zfunc' "$HOME/.zshrc" 2>/dev/null || printf '\nfpath=(~/.zfunc $fpath)\nautoload -Uz compinit && compinit\n' >> "$HOME/.zshrc"
 printf '  ok ~/.zfunc/_deckhand\n'
 

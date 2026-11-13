@@ -75,3 +75,23 @@ jobs:
           & $f completion powershell | Out-Null
           & $f doctor; "doctor exit $LASTEXITCODE (1 expected: no token on CI)"
           exit 0
+
+  windows-install-from-clone:
+    # What the README tells people to do: clone, run the installer from the clone, no wheel.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install from the clone
+        shell: powershell
+        run: |
+          powershell -ExecutionPolicy Bypass -File install\Install-Deckhand.ps1 -Completion no
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Smoke test
+        shell: powershell
+        run: |
+          $d = (py -3 -m pipx environment --value PIPX_BIN_DIR | Select-Object -Last 1).Trim()
+          & (Join-Path $d "deckhand.exe") version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -36,17 +36,25 @@ Nothing organization-specific is built in. You point it at your Fleet and your f
 
 ## Install
 
-**Windows** (no admin rights needed). Run this from the folder that holds the `.whl`:
+Get a copy of this repo, then run the installer inside it. No admin rights needed.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\Install-Deckhand.ps1
-```
-
-**macOS:**
+**macOS** (Terminal):
 
 ```bash
-bash install.sh
+git clone <this repo's URL> deckhand
+bash deckhand/install/install.sh
 ```
+
+**Windows** (PowerShell):
+
+```powershell
+git clone <this repo's URL> deckhand
+powershell -ExecutionPolicy Bypass -File deckhand\install\Install-Deckhand.ps1
+```
+
+No git on Windows? Use **Code > Download ZIP** on GitHub, unzip it, and run the same `Install-Deckhand.ps1` from the unzipped folder.
+
+Installed from a clone, deckhand runs straight from that folder, so `git pull` is all an update takes. A ZIP install is a copy: download a new ZIP and run the installer again to update.
 
 Both scripts install Python if needed (Windows only, after asking), then pipx, then deckhand with the TUI, then tab completion. After that, open a new terminal, add your settings (below) and run:
 

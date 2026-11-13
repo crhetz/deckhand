@@ -14,14 +14,15 @@
   fails stops the script with the reason (no silent fallbacks).
 
 .PARAMETER Source
-  A deckhand-*.whl file, or a pip source such as git+https://github.com/<owner>/deckhand.
-  Default: the newest deckhand-*.whl next to this script.
+  Optional. A deckhand folder, a deckhand-*.whl file, or a pip source such as
+  git+https://github.com/<owner>/deckhand. Default: the folder this script is in (a git clone
+  is installed editable, so git pull updates the tool; a downloaded ZIP is copied in).
 
 .PARAMETER Completion
   ask (default), yes or no: add tab completion to your PowerShell profile.
 
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File .\Install-Deckhand.ps1
+  powershell -ExecutionPolicy Bypass -File .\install\Install-Deckhand.ps1
 #>
 [CmdletBinding()]
 param(
@@ -48,13 +49,27 @@ function Ask($q) {
 }
 
 # --- what to install -----------------------------------------------------------
+$editable = @()
 if (-not $Source) {
+    # A wheel next to the script wins (that is how CI tests the built package); otherwise the
+    # deckhand folder this script sits in.
     $whl = Get-ChildItem -Path $PSScriptRoot -Filter 'deckhand-*.whl' -ErrorAction SilentlyContinue |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1
-    if (-not $whl) { Stop-Install "No deckhand-*.whl next to this script." "Pass one: -Source C:\path\deckhand-2.0.0-py3-none-any.whl" }
-    $Source = $whl.FullName
+    $folder = Split-Path $PSScriptRoot -Parent
+    if ($whl) { $Source = $whl.FullName }
+    elseif (Test-Path (Join-Path $folder 'pyproject.toml')) { $Source = $folder }
+    else { Stop-Install "This script is not inside a deckhand folder." "Run it from the install folder of a deckhand clone or ZIP, or pass -Source <folder, .whl or git+https URL>." }
 }
-Say "Installing deckhand from $Source"
+if (Test-Path $Source -PathType Container) {
+    # Inside a git clone (this repo, or a bigger repo that holds a deckhand folder): install
+    # editable, so the tool runs from the clone and git pull updates it. A ZIP is copied in.
+    $d = (Resolve-Path $Source).Path
+    while ($d) {
+        if (Test-Path (Join-Path $d '.git')) { $editable = @('--editable'); break }
+        $d = Split-Path $d -Parent
+    }
+}
+Say "Installing deckhand from $Source$(if ($editable) { ' (editable: git pull updates it)' })"
 
 # --- 1. Python -----------------------------------------------------------------
 Say "1/4 Python 3.9 or newer"
@@ -120,8 +135,8 @@ Ok "pipx $(& $pyCmd @pyArgs -m pipx --version)"
 
 # --- 3. deckhand --------------------------------------------------------------
 Say "3/4 deckhand (with the TUI)"
-$spec = if ($Source -like '*.whl') { "$Source[tui]" } else { "deckhand[tui] @ $Source" }
-try { Invoke-Py -m pipx install --force $spec } catch { Stop-Install "pipx could not install deckhand: $_" }
+$spec = if ((Test-Path $Source -PathType Container) -or $Source -like '*.whl') { "$Source[tui]" } else { "deckhand[tui] @ $Source" }
+try { Invoke-Py -m pipx install --force @editable $spec } catch { Stop-Install "pipx could not install deckhand: $_" }
 # Ask pipx where it puts apps: newer pipx versions use a different folder than ~\.local\bin.
 $binDir = (& $pyCmd @pyArgs -m pipx environment --value PIPX_BIN_DIR | Select-Object -Last 1)
 if ($LASTEXITCODE -ne 0 -or -not $binDir) { Stop-Install "pipx installed deckhand but would not say where (pipx environment failed)." "Run: $pyCmd $($pyArgs -join ' ') -m pipx list" }
