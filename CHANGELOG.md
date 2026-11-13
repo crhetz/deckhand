@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.1 (2026-11-13)
+- Windows one-line setup: installs Git for your user straight from Git for Windows' GitHub release (asks first, checks the installer's signature), not with winget, which on managed PCs is often missing for the admin account or has a broken source.
+- `deckhand login --from <team file>`: answering n to the optional part no longer drops the team file's default fleet, browser, gitops repo and logo; they're saved unless you set your own (so `deckhand dex` gets its fleet and logo).
+
 ## 2.0.0 (2026-11-13)
 - `deckhand login` (also `deckhand setup`) is a step-by-step setup: Fleet URL (checked with the server), API token, then an optional guided part: default fleet, browser, gitops repo (offers to clone), DEX logo, and optional tools (git, gh, PowerShell) with a `[y/N]` before each install. `--from <file>` starts from a team settings file; `--token-only` only replaces the token.
 - One-line setup: `install/get.ps1` and `install/get.sh` install git if missing, clone or update the repo, install deckhand and offer `deckhand login` (`DECKHAND_TEAM` = a team settings file).

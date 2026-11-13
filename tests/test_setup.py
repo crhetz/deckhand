@@ -169,6 +169,19 @@ class SetupFlowTests(unittest.TestCase):
         self.assertIn("Acme edition loaded", out)
         self.assertIn("Branches start with team/", out)
 
+    def test_team_file_answers_count_when_the_optional_part_is_skipped(self):
+        logo = self.tmp / "logo.png"
+        logo.write_bytes(b"\x89PNG")
+        team = self.tmp / "team.json"
+        team.write_text(json.dumps({"fleet_url": self.fake.url, "default_fleet": "Pilot", "browser": "Firefox",
+                                    "logo": "./logo.png", "team_name": "Acme"}))
+        self.conf.write_text(json.dumps({"browser": "Safari"}))   # your own choice stays
+        rc, out, _ = self.go(["", "n"], team=team)
+        self.assertEqual(rc, 0, out)
+        s = self.settings()
+        self.assertEqual((s["default_fleet"], s["logo"], s["browser"]), ("Pilot", str(logo), "Safari"))
+        self.assertIn("Skipped the rest", out)
+
     def test_token_only_needs_a_url(self):
         rc, out, _ = self.go([], token_only=True)
         self.assertEqual(rc, 1, out)

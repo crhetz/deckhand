@@ -397,6 +397,13 @@ class Setup:
             u._e("")
             u.ok("Setup done.")
         else:
-            u.info("Skipped. Run deckhand login again any time to change these.")
+            # The team file's answers were shown as loaded, so they count: take each one you
+            # haven't set yourself (your own settings stay as they are).
+            keep = {k: self.team[k] for k in ("default_fleet", "browser", "repo", "logo")
+                    if self.team.get(k) and self.cfg.source.get(k, "default") == "default"}
+            if keep:
+                self.save(**keep)
+                u.info("From %s: %s" % (self.team_file, ", ".join("%s = %s" % kv for kv in sorted(keep.items()))))
+            u.info("Skipped the rest. Run deckhand login again any time to change these.")
         u.hint("Check everything with:  deckhand doctor")
         return 0

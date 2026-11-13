@@ -2,7 +2,8 @@
 #
 #   $env:DECKHAND_REPO='https://github.com/<owner>/<repo>'; irm <raw URL of this file> | iex
 #
-# 1. git: installs Git for Windows with winget if it's missing (asks first)
+# 1. git: if it's missing, installs Git for Windows for your user from its GitHub release
+#    (asks first, checks the installer's signature; no admin, no winget)
 # 2. gets deckhand: clones DECKHAND_REPO to %USERPROFILE%\deckhand, or updates that clone
 # 3. runs install\Install-Deckhand.ps1 (Python if needed, pipx, deckhand, tab completion)
 # 4. offers to start the step-by-step setup: deckhand login (with --from $env:DECKHAND_TEAM,
@@ -44,15 +45,29 @@
 
     Say "1/4 git"
     if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+        # Straight from Git for Windows' GitHub release, for this user only (no admin), and only
+        # if the installer's signature checks out. Not winget: on managed PCs it is often missing
+        # for the admin account or has a broken source (0x8a15000f).
         Write-Host "  git is needed to get deckhand and to keep it up to date."
-        if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
-            Fail "git is not installed, and winget is not available to install it." "Install Git for Windows (Company Portal / Software Center or https://git-scm.com), then paste the line again."
+        if (-not (Ask "  Download Git for Windows from GitHub and install it for your user?")) { Fail "Stopped. Nothing was installed." }
+        $ProgressPreference = 'SilentlyContinue'
+        [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
+        try { $rel = Invoke-RestMethod https://api.github.com/repos/git-for-windows/git/releases/latest }
+        catch { Fail "Could not ask GitHub for the latest Git for Windows: $_" "Install Git for Windows from Company Portal / Software Center, then paste the line again." }
+        $asset = $rel.assets | Where-Object { $_.name -match '^Git-[0-9.]+-64-bit\.exe$' } | Select-Object -First 1
+        if (-not $asset) { Fail "GitHub's latest Git for Windows release has no 64-bit installer." "Install Git for Windows from Company Portal / Software Center." }
+        $exe = Join-Path $env:TEMP $asset.name
+        try { Invoke-RestMethod $asset.browser_download_url -OutFile $exe }
+        catch { Fail "Could not download $($asset.name): $_" "Install Git for Windows from Company Portal / Software Center." }
+        $sig = Get-AuthenticodeSignature $exe
+        if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Johannes Schindelin') {
+            Fail "The Git installer's signature did not check out ($($sig.Status)). Nothing was installed." "Install Git for Windows from Company Portal / Software Center."
         }
-        if (-not (Ask "  Install Git for Windows with winget? (Windows may ask for approval)")) { Fail "Stopped. Nothing was installed." }
-        winget install --exact --id Git.Git --source winget --accept-package-agreements --accept-source-agreements
-        if ($LASTEXITCODE -ne 0) { Fail "winget could not install git (exit $LASTEXITCODE)." "Install Git for Windows yourself, then paste the line again." }
+        Ok "$($asset.name), signed by Git for Windows"
+        Start-Process $exe '/VERYSILENT /NORESTART /NOCANCEL /SP- /CURRENTUSER' -Wait
         Update-Path
-        if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Fail "git was installed but this window can't see it yet." "Open a new PowerShell window and paste the line again." }
+        $env:Path += ";$env:LOCALAPPDATA\Programs\Git\cmd"
+        if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Fail "Git was installed but this window can't see it yet." "Open a new PowerShell window and paste the line again." }
     }
     Ok (git --version)
 
