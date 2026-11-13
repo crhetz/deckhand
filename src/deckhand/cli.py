@@ -937,7 +937,7 @@ class App:
     def c_doctor(self, args):
         u = self.ui
         fails = warns = 0
-        u.header("deckhand doctor")
+        u._e("%s==>%s %sdeckhand doctor%s%s" % (u.BLU + u.B, u.R, u.B, u.R, u.edition(self.cfg.team_name, self.cfg.team_color)))
         u.dim("  Fleet: %s" % self.cfg.fleet_url)
         u._e("\n%sFleet%s" % (u.B, u.R))
         tok, src = secrets.load_token()
@@ -1074,7 +1074,7 @@ class App:
         return 0
 
     def c_version(self, args):
-        self.out("deckhand %s" % __version__)
+        self.out("deckhand %s%s" % (__version__, " (%s edition)" % self.cfg.team_name if self.cfg.team_name else ""))
         tok, _ = secrets.load_token()
         if tok:
             s, b = self.fleet.call("GET", "/api/v1/fleet/version", timeout=15, label="Asking Fleet")

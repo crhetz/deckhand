@@ -46,7 +46,8 @@ def show(app, cmd):
 
 def _help(h):
     D, R, sep = h.D, h.R, h.S["sep"]
-    h.title("deckhand %s  %s%s admin tools for Fleet (%s)%s" % (__version__, D, sep, h.cfg.fleet_url, R))
+    ed = (" %s%s%s %s%s edition%s" % (D, sep, R, h.B, h.cfg.team_name, R)) if h.cfg.team_name else ""
+    h.title("deckhand %s%s  %s%s admin tools for Fleet (%s)%s" % (__version__, ed, D, sep, h.cfg.fleet_url or "no Fleet URL yet: deckhand login", R))
     h.sec("Usage")
     h.line("deckhand <command> [options]")
     h.sec("Hosts")

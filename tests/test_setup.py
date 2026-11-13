@@ -157,14 +157,17 @@ class SetupFlowTests(unittest.TestCase):
 
     def test_team_file_suggests_and_copies(self):
         team = self.tmp / "team.json"
-        team.write_text(json.dumps({"fleet_url": self.fake.url, "default_fleet": "Pilot",
-                                    "branch_prefix": "team/", "check_script": "ci/check.py"}))
+        team.write_text(json.dumps({"fleet_url": self.fake.url, "default_fleet": "Pilot", "team_name": "Acme",
+                                    "team_color": "#009CDE", "branch_prefix": "team/", "check_script": "ci/check.py"}))
         rc, out, _ = self.go(["", "y", "", "", "n", "n"], team=team)   # Enter accepts every suggestion
         self.assertEqual(rc, 0, out)
         s = self.settings()
         self.assertEqual(s["fleet_url"], self.fake.url)
         self.assertEqual(s["default_fleet"], "Pilot")
         self.assertEqual((s["branch_prefix"], s["check_script"]), ("team/", "ci/check.py"))
+        self.assertEqual((s["team_name"], s["team_color"]), ("Acme", "#009CDE"))
+        self.assertIn("Acme edition loaded", out)
+        self.assertIn("Branches start with team/", out)
 
     def test_token_only_needs_a_url(self):
         rc, out, _ = self.go([], token_only=True)

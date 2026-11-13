@@ -37,7 +37,21 @@ Nothing organization-specific is built in. You point it at your Fleet and your f
 
 ## Install
 
-Get a copy of this repo, then run the installer inside it. No admin rights needed.
+**One line** (installs git if it's missing, gets this repo, installs deckhand, then offers to start `deckhand login`):
+
+```powershell
+# Windows PowerShell (a normal window, not admin)
+$env:DECKHAND_REPO='<this repo's URL>'; irm <raw URL of install/get.ps1> | iex
+```
+
+```bash
+# macOS Terminal
+curl -fsSL <raw URL of install/get.sh> | DECKHAND_REPO=<this repo's URL> bash
+```
+
+`irm`/`curl` need the script to be readable without signing in (a public repo). For a private repo, clone it first and run the same script from the clone: `powershell -ExecutionPolicy Bypass -File deckhand\install\get.ps1` or `bash deckhand/install/get.sh`. Set `DECKHAND_TEAM` to a team settings file to start setup from it (see Set up).
+
+**By hand:** get a copy of this repo, then run the installer inside it. No admin rights needed.
 
 **macOS** (Terminal):
 
@@ -99,6 +113,7 @@ The token goes into Keychain on a Mac or Credential Manager on Windows. It's nev
 | `repo` | `~/deckhand/gitops` | Your `fleetctl gitops` repo clone |
 | `tools_dir`, `diag_dir`, `log_dir`, `cache_dir` | under `~/deckhand` | Working folders |
 | `logo` | `none` | Path to an image for the `deckhand dex` page header |
+| `team_name`, `team_color` | none | A team edition: `deckhand version`, help, doctor and the TUI say "<name> edition", in that color (`#RRGGBB`) |
 | `branch_prefix` | `deckhand/` | Branches made by `ship` and `push` |
 | `check_script` | none | Repo-relative Python check that `preflight` and `check` run (e.g. `ci/check.py`) |
 | `lint_script` | none | Repo-relative PowerShell lint script; without it the bundled lint runs |

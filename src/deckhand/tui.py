@@ -776,5 +776,7 @@ def main(cfg) -> int:
     CACHE_DIR = Path(cfg.cache_dir)
     STATE_FILE = CACHE_DIR / "tui.json"
     FLEET_URL = cfg.fleet_url
+    if cfg.team_name:
+        DeckhandTui.TITLE = "deckhand · %s edition" % cfg.team_name
     DeckhandTui().run()
     return 0

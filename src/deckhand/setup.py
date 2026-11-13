@@ -79,6 +79,10 @@ class Setup:
             self.team = config.read_file(team_file)
             if not self.team:
                 raise config.ConfigError("%s has no settings in it (or is not there)." % team_file)
+            for k in ("logo", "repo", "fleetctl"):  # "./x" in a team file = next to that file
+                v = self.team.get(k, "")
+                if v.startswith("./") or v.startswith(".\\"):
+                    self.team[k] = str(Path(team_file).resolve().parent / v[2:])
         self.saved = {}
         self.tok = None  # the checked token, handed to the Fleet client for the optional part
 
@@ -342,13 +346,29 @@ class Setup:
         else:
             u.error("gh sign-in did not finish (exit %d)." % rc)
 
+    def team_items(self):
+        """What a team settings file brings, in words, for the 'edition loaded' moment."""
+        t, out = self.team, []
+        labels = [("fleet_url", "Fleet server %s"), ("default_fleet", "Default fleet %s"), ("browser", "Links open in %s"),
+                  ("repo", "Gitops repo at %s"), ("branch_prefix", "Branches start with %s"),
+                  ("check_script", "Repo checks: %s"), ("lint_script", "PowerShell lint: %s")]
+        for k, text in labels:
+            if t.get(k):
+                out.append(text % t[k])
+        if t.get("logo") and t["logo"] != "none":
+            out.append("Logo on the DEX dashboard")
+        return out
+
     # --- the whole thing -----------------------------------------------------------------------
     def main(self, token_only=False):
         u = self.u
-        u.header("deckhand setup")
+        u._e("%s==>%s %sdeckhand setup%s%s" % (u.BLU + u.B, u.R, u.B, u.R, u.edition(self.cfg.team_name, self.cfg.team_color)))
         u.dim("  Settings file: %s%s" % (self.path, "  (links to %s)" % self.path.resolve() if self.path.is_symlink() else ""))
         if self.team_file:
             u.dim("  Suggested answers from: %s" % self.team_file)
+            if self.team.get("team_name"):
+                u._e("")
+                u.reveal("%s edition loaded" % self.team["team_name"], self.team_items(), self.team.get("team_color", ""))
         if token_only:
             if not self.cfg.fleet_url:
                 u.die("No Fleet URL is set yet.", "Run deckhand login (without --token-only) to set it up.")

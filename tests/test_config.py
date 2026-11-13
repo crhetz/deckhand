@@ -65,5 +65,13 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(config.ConfigError, "browser must be a non-empty string"):
             config.load(env={}, path=self.path)
 
+    def test_team_color_must_be_hex(self):
+        self.path.write_text('{"team_name": "Acme", "team_color": "navy"}')
+        with self.assertRaisesRegex(config.ConfigError, "team_color must look like"):
+            config.load(env={}, path=self.path)
+        self.path.write_text('{"team_name": "Acme", "team_color": "#009CDE"}')
+        self.assertEqual(config.load(env={}, path=self.path).team_name, "Acme")
+
+
 if __name__ == "__main__":
     unittest.main()

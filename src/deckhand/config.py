@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from dataclasses import dataclass, fields
 from pathlib import Path
@@ -41,10 +42,12 @@ DEFAULTS = {
     "check_script": "",       # repo-relative Python script run by preflight and check (e.g. ci/check.py)
     "lint_script": "",        # repo-relative PowerShell lint script; empty = the bundled one
     "fleetctl": "",           # path to a fleetctl to use as-is; empty = download the one matching the server
+    "team_name": "",          # a team edition: shown as "<name> edition" in version, help, doctor and the TUI
+    "team_color": "",         # its accent color, #RRGGBB
 }
 ENV = {k: "DECKHAND_" + k.upper() for k in DEFAULTS}
 ENV.update({"tools_dir": "DECKHAND_TOOLS"})
-OPTIONAL_EMPTY = {"fleet_url", "default_fleet", "check_script", "lint_script", "fleetctl"}  # may be "" in the file
+OPTIONAL_EMPTY = {"fleet_url", "default_fleet", "check_script", "lint_script", "fleetctl", "team_name", "team_color"}  # may be "" in the file
 
 
 class ConfigError(Exception):
@@ -66,6 +69,8 @@ class Config:
     check_script: str
     lint_script: str
     fleetctl: str
+    team_name: str
+    team_color: str
     source: dict  # key -> "default" | "<config file path>" | "$ENV_NAME"
 
     def host_url(self, host_id) -> str:
@@ -116,6 +121,8 @@ def load(env=None, path: Path | None = None) -> Config:
     values["fleet_url"] = values["fleet_url"].rstrip("/")
     if values["fleet_url"] and not (values["fleet_url"].startswith("https://") or _local_http(values["fleet_url"])):
         raise ConfigError("fleet_url must start with https:// (got %r from %s)" % (values["fleet_url"], source["fleet_url"]))
+    if values["team_color"] and not re.match(r"^#[0-9A-Fa-f]{6}$", values["team_color"]):
+        raise ConfigError("team_color must look like #1A3564 (got %r from %s)" % (values["team_color"], source["team_color"]))
     for k in ("repo", "tools_dir", "diag_dir", "log_dir", "cache_dir", "fleetctl"):
         values[k] = os.path.expanduser(values[k])
     names = {f.name for f in fields(Config)} - {"source"}

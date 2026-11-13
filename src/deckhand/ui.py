@@ -105,6 +105,56 @@ class UI:
     def kv(self, k, v):
         self._e("  %s%-12s%s %s" % (self.D, k, self.R, v))
 
+    # --- team edition -----------------------------------------------------------
+    def rgb(self, hexcolor, bold=False):
+        """Foreground escape for #RRGGBB: true color where the terminal says so, else the
+        nearest of the 256 colors. "" without color or without a valid hex."""
+        if not self.color_err or not hexcolor or len(hexcolor) != 7:
+            return self.B if bold else ""
+        r, g, b = (int(hexcolor[i:i + 2], 16) for i in (1, 3, 5))
+        if self.env.get("COLORTERM", "").lower() in ("truecolor", "24bit"):
+            code = "38;2;%d;%d;%d" % (r, g, b)
+        else:
+            code = "38;5;%d" % (16 + 36 * round(r / 255 * 5) + 6 * round(g / 255 * 5) + round(b / 255 * 5))
+        return "\033[%s%sm" % ("1;" if bold else "", code)
+
+    def edition(self, name, color=""):
+        """' · UFG edition' in the team color, or "" without a team."""
+        if not name:
+            return ""
+        return " %s%s%s %s%s edition%s" % (self.D, self.S["sep"], self.R, self.rgb(color, bold=True), name, self.R)
+
+    def reveal(self, title, items, color=""):
+        """The team edition's arrival: a light sweeps across the title once (about a second),
+        then each item ticks in. Plain lines without a terminal, colors or with -q."""
+        if self.quiet:
+            return
+        animate = self.color_err and _isatty(self.err) and self.env.get("DECKHAND_NO_SPINNER", "0") != "1"
+        mark = "◆" if self.utf8 else "*"
+        text = "%s %s" % (mark, title)
+        if animate:
+            base, hot, warm = self.rgb(color, bold=True) or self.B, "\033[1;97m", "\033[1;37m"
+            self.err.write("\033[?25l")
+            try:
+                for pos in range(-3, len(text) + 4):
+                    line = "".join((hot if abs(i - pos) <= 1 else warm if abs(i - pos) <= 3 else base) + ch
+                                   for i, ch in enumerate(text))
+                    self.err.write("\r  %s%s" % (line, self.R))
+                    self.err.flush()
+                    time.sleep(0.03)
+                self.err.write("\r  %s%s%s\n" % (base, text, self.R))
+                for it in items:
+                    time.sleep(0.06)
+                    self.err.write("    %s%s%s %s\n" % (self.rgb(color) or self.GRN, self.S["ok"], self.R, it))
+                    self.err.flush()
+            finally:
+                self.err.write("\033[?25h")
+                self.err.flush()
+        else:
+            self._e("  %s" % text)
+            for it in items:
+                self._e("    %s %s" % (self.S["ok"], it))
+
     # --- spinner ---------------------------------------------------------------
     def spin(self, label, fn, *args, **kw):
         """Runs fn(*args) and shows a spinner + elapsed time on stderr meanwhile (terminal only)."""
