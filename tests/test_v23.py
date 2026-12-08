@@ -289,7 +289,7 @@ class V23(unittest.TestCase):
         self.assertIn('parent.parent / "data" / "ps-lint.ps1"', src)
         self.assertTrue((Path(preflight.__file__).resolve().parent.parent / "data" / "ps-lint.ps1").is_file())
 
-    @unittest.skipUnless(shutil.which("bash"), "needs bash")
+    @unittest.skipUnless(shutil.which("bash") and sys.platform != "win32", "needs bash (on Windows, bash is often the WSL stub)")
     def test_bash_completion_offers_new_commands(self):
         script = self.tmp / "c.bash"
         script.write_text(shellcomplete.generate("bash"))
