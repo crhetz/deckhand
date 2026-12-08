@@ -78,7 +78,7 @@ class GitopsTests(unittest.TestCase):
             self.fleetctl = tools / "fleetctl.cmd"
             self.fleetctl.write_text('@"%s" "%s" %%*\n@exit /b %%ERRORLEVEL%%\n' % (sys.executable, stand_in))
         self.fake = FakeFleet({("GET", "/api/v1/fleet/version"): (200, {"version": "4.96.0"}),
-                               ("GET", "/api/v1/fleet/teams?per_page=500"): (200, {"teams": [{"id": 3, "name": "Pilot"}]})})
+                               ("GET", "/api/v1/fleet/fleets?per_page=500"): (200, {"teams": [{"id": 3, "name": "Pilot"}]})})
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
 
@@ -224,6 +224,26 @@ class GitopsTests(unittest.TestCase):
         b = [x for x in self.remote_branches() if x.startswith("deckhand/fix-by-hand-")]
         self.assertEqual(len(b), 1, out)
 
+    @unittest.skipUnless(POSIX, "needs a pty and a shell-script gh")
+    def test_push_after_closed_pr_makes_new_branch(self):
+        git(self.repo, "switch", "-q", "-c", "deckhand/old-work")
+        (self.repo / "platforms" / "w.ps1").write_text("Write-Output work\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "old work")
+        git(self.repo, "push", "-q", "-u", "origin", "deckhand/old-work")
+        (self.repo / "platforms" / "more.ps1").write_text("Write-Output more\n")
+        gh = self.bin / "gh"
+        gh.write_text('#!/bin/sh\ncase "$1 $2" in "auth status") exit 0;; "pr list") echo CLOSED;; *) exit 1;; esac\n')
+        gh.chmod(0o755)
+        rc, out = self.run_cli(["push", "Redo"], answer="y")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("closed without merging", out)
+        b = [x for x in self.remote_branches() if x.startswith("deckhand/redo-")]
+        self.assertEqual(len(b), 1, out)
+        files = git(self.repo, "ls-tree", "-r", "--name-only", "origin/" + b[0])
+        self.assertIn("platforms/w.ps1", files)  # the closed PR's work came along
+        self.assertIn("platforms/more.ps1", files)
+
     def test_push_nothing(self):
         rc, out = self.run_cli(["push", "Nothing"])
         self.assertEqual(rc, 0, out)
@@ -241,7 +261,7 @@ class GitopsTests(unittest.TestCase):
         f.write_bytes(b"msi bytes")
         import hashlib
         sha = hashlib.sha256(b"msi bytes").hexdigest()
-        self.fake.routes[("GET", "/api/v1/fleet/software/titles?team_id=0&available_for_install=true&per_page=1000&hash_sha256=" + sha)] = (
+        self.fake.routes[("GET", "/api/v1/fleet/software/titles?fleet_id=0&available_for_install=true&per_page=1000&hash_sha256=" + sha)] = (
             200, {"software_titles": [{"id": 9, "name": "App", "hash_sha256": sha, "software_package": {"version": "1.0"}}]})
         rc, out = self.run_cli(["upload", str(f)])
         self.assertEqual(rc, 0, out)
@@ -255,7 +275,7 @@ class GitopsTests(unittest.TestCase):
         f.write_bytes(b"new msi " * 1000)
         import hashlib
         sha = hashlib.sha256(f.read_bytes()).hexdigest()
-        q = "/api/v1/fleet/software/titles?team_id=%s&available_for_install=true&per_page=1000&hash_sha256=" + sha
+        q = "/api/v1/fleet/software/titles?fleet_id=%s&available_for_install=true&per_page=1000&hash_sha256=" + sha
         posts = []
 
         def package(fake):
@@ -272,11 +292,11 @@ class GitopsTests(unittest.TestCase):
             ("GET", q % 0): (unassigned_hash, None),
             ("GET", q % 3): (200, {"software_titles": []}),
             ("POST", "/api/v1/fleet/software/package"): (package, None),
-            ("GET", "/api/v1/fleet/software/titles?team_id=0&available_for_install=true&per_page=1000"):
+            ("GET", "/api/v1/fleet/software/titles?fleet_id=0&available_for_install=true&per_page=1000"):
                 (200, {"software_titles": [{"id": 8, "name": "App"}]}),
-            ("GET", "/api/v1/fleet/software/titles/8?team_id=0"): (200, {"software_title": {"name": "App", "software_package": {
+            ("GET", "/api/v1/fleet/software/titles/8?fleet_id=0"): (200, {"software_title": {"name": "App", "software_package": {
                 "version": "1.0", "install_script": "# Staging copy for the gitops repo (upload script)\nexit 1\n"}}}),
-            ("DELETE", "/api/v1/fleet/software/titles/8/available_for_install?team_id=0"): (204, {}),
+            ("DELETE", "/api/v1/fleet/software/titles/8/available_for_install?fleet_id=0"): (204, {}),
         })
         rc, out = self.run_cli(["upload", str(f)], answer="y")
         self.assertEqual(rc, 0, out)

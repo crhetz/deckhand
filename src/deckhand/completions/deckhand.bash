@@ -2,7 +2,7 @@
 _deckhand() {
   local cur prev cmd
   cur="${COMP_WORDS[COMP_CWORD]}"; prev="${COMP_WORDS[COMP_CWORD-1]}"; cmd="${COMP_WORDS[1]}"
-  local cmds="host hosts tui open refetch dex run install diag scripts labels ship push preflight check sync tidy upload login doctor completion version help"
+  local cmds="host hosts tui serve open refetch dex run install diag scripts labels ship push preflight check sync tidy upload login doctor completion version help"
   if [ "$COMP_CWORD" -eq 1 ]; then COMPREPLY=($(compgen -W "$cmds -h --help --version" -- "$cur")); return; fi
   local hosts="" f="${DECKHAND_CACHE_DIR:-${DECKHAND_ROOT:-$HOME/deckhand}/.cache}/hosts"
   [ -r "$f" ] && hosts="$(cat "$f")"
@@ -15,6 +15,7 @@ _deckhand() {
   case "$cmd" in
     host|open) COMPREPLY=($(compgen -W "$hosts --all --json" -- "$cur")) ;;
     refetch) COMPREPLY=($(compgen -W "$hosts --no-wait" -- "$cur")) ;;
+    serve) COMPREPLY=($(compgen -W "--port --no-open --keep --check --example" -- "$cur")) ;;
     dex) COMPREPLY=($(compgen -W "--fleet --logo --out --no-open" -- "$cur")) ;;
     install) if [ "$COMP_CWORD" -eq 2 ]; then COMPREPLY=($(compgen -W "$hosts" -- "$cur")); else COMPREPLY=($(compgen -W "--list --json --no-wait --timeout" -- "$cur")); fi ;;
     hosts) COMPREPLY=($(compgen -W "--fleet --status --label --limit --json" -- "$cur")) ;;

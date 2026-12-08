@@ -75,7 +75,7 @@ class HostCommands:
                 tid, team_name = self.fleet.find_team(fleet)
             except FleetError as e:
                 self.fail(e)
-            path += "&team_id=%s" % tid
+            path += "&fleet_id=%s" % tid
         body = self.get(path, "Searching hosts", label="Searching hosts" + (" for " + q if q else ""))
         if js:
             self.out(json.dumps(body))
@@ -199,7 +199,7 @@ class HostCommands:
             tid, tname = self.fleet.find_team(fleet)
         except FleetError as e:
             self.fail(e)
-        body = self.get("/api/v1/fleet/scripts?team_id=%s&per_page=500" % tid, "Listing scripts", label="Loading scripts in %s" % tname)
+        body = self.get("/api/v1/fleet/scripts?fleet_id=%s&per_page=500" % tid, "Listing scripts", label="Loading scripts in %s" % tname)
         if js:
             self.out(json.dumps(body))
             return 0

@@ -29,12 +29,12 @@ HOSTS = [{"id": 42, "display_name": "PC-AB12CD3", "seen_time": "2026-11-13T14:20
 def routes(with_crash=True):
     qs = [{"id": 7, "name": dex.REPORT}] + ([{"id": 8, "name": dex.CRASH_REPORT}] if with_crash else [])
     return {
-        ("GET", "/api/v1/fleet/teams?per_page=500"): (200, {"teams": [{"id": 3, "name": "Pilot"}]}),
-        ("GET", "/api/v1/fleet/queries?per_page=1000&team_id=3"): (200, {"queries": qs}),
-        ("GET", "/api/v1/fleet/queries/7/report"): (200, {"results": [ROW, ROW2]}),
-        ("GET", "/api/v1/fleet/queries/8/report"): (200, {"results": [CRASH]}),
-        ("GET", "/api/v1/fleet/hosts?per_page=1000&device_mapping=true&team_id=3"): (200, {"hosts": HOSTS}),
-        ("GET", "/api/v1/fleet/teams/3/policies"): (200, {"policies": [{"name": "DEX - Disk space above 10% on C: (Windows)", "failing_host_count": 1},
+        ("GET", "/api/v1/fleet/fleets?per_page=500"): (200, {"teams": [{"id": 3, "name": "Pilot"}]}),
+        ("GET", "/api/v1/fleet/reports?per_page=1000&fleet_id=3"): (200, {"queries": qs}),
+        ("GET", "/api/v1/fleet/reports/7/report"): (200, {"results": [ROW, ROW2]}),
+        ("GET", "/api/v1/fleet/reports/8/report"): (200, {"results": [CRASH]}),
+        ("GET", "/api/v1/fleet/hosts?per_page=1000&device_mapping=true&fleet_id=3"): (200, {"hosts": HOSTS}),
+        ("GET", "/api/v1/fleet/fleets/3/policies"): (200, {"policies": [{"name": "DEX - Disk space above 10% on C: (Windows)", "failing_host_count": 1},
                                                                       {"name": "Other", "failing_host_count": 9}]}),
     }
 

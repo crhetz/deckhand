@@ -4,6 +4,7 @@
 - looking up hosts and labels
 - a full-screen host browser in your terminal (`deckhand tui`)
 - a device experience (DEX) dashboard in your browser, built from live Fleet data (`deckhand dex`)
+- a small support desk window with a curated list of checks and fixes (`deckhand serve`)
 - running scripts and installing packages on a PC, always after a `[y/N]` card
 - shipping changes to a `fleetctl gitops` repo as draft PRs
 
@@ -15,6 +16,7 @@
 | `deckhand hosts [search]` | Find hosts by name, serial, user email or IP |
 | `deckhand tui` | Full-screen host browser (see below) |
 | `deckhand dex` | DEX dashboard in your browser (see below) |
+| `deckhand serve` | Support desk window: look up a user or PC, see it at a glance, run curated checks and fixes (see below) |
 | `deckhand open <host>` | Open the host's Fleet page |
 | `deckhand refetch <host>` | Ask the host to report in now |
 | `deckhand run <host> <script>` | Run a Fleet script on a host and print its output |
@@ -114,6 +116,7 @@ The token goes into Keychain on a Mac or Credential Manager on Windows. It's nev
 | `repo` | `~/deckhand/gitops` | Your `fleetctl gitops` repo clone |
 | `tools_dir`, `diag_dir`, `log_dir`, `cache_dir` | under `~/deckhand` | Working folders |
 | `logo` | none | Path to an image for the `deckhand dex` page header |
+| `support_file` | `~/deckhand/support.yml` | The curated list `deckhand serve` shows |
 | `team_name`, `team_color` | none | A team edition: `deckhand version`, help, doctor and the TUI say "<name> edition", in that color (`#RRGGBB`) |
 | `branch_prefix` | `deckhand/` | Branches made by `ship` and `push` |
 | `check_script` | none | Repo-relative Python check that `preflight` and `check` run (e.g. `ci/check.py`) |
@@ -156,6 +159,20 @@ Builds one HTML page from live Fleet data and opens it in your browser. It chang
 - small number boxes with trend lines, the top crashing apps, and a Cmd+K (Ctrl+K) search
 
 It reads the fleet's `DEX - Windows device experience` report, its app-crash report and its `DEX` policies. The status and reasons come from the report itself, so you tune thresholds in your gitops repo, not here. Each run saves the day's totals, so the trend lines grow one point a day. Set `logo` in your settings to show your logo every time.
+
+## Support desk (`deckhand serve`)
+
+```text
+deckhand serve --example > ~/deckhand/support.yml   # start from the example
+deckhand serve --check                               # what each tier sees
+deckhand serve                                       # open the window
+```
+
+Opens a small app window (Edge `--app`) for the support desk. It starts as just the search line and grows or shrinks to fit what it shows. Search a user, PC name or serial, and the PC comes up at a glance: one row of indicators (hover for details, click to drill in), the issues with their fixes on the same line, and a Run menu of curated checks.
+
+Only what is in `support_file` shows up; every other script stays hidden. Each item has a `who` (help-desk, it-support or engineer), and your tier comes from your own Fleet role (observer, observer+, technician or higher). Fleet still checks every call against your token, so the list is a filter, not a lock. Anything that changes a PC asks first, and scripts on the `never` list are refused even if added.
+
+The server listens on 127.0.0.1 only, and every call needs the one-time key from the link the window opened with. Closing the window stops it after about a minute and a half (`--keep` to stay up; Ctrl+C always works). Runs are logged to `log_dir/support-YYYYMM.log`.
 
 ## Shipping to your gitops repo
 

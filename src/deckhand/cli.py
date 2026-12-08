@@ -19,6 +19,7 @@ from .commands import ALIASES, COMMANDS
 from .commands.actions import ActionCommands
 from .commands.admin import AdminCommands
 from .commands.base import Base
+from .commands.desk import DeskCommands
 from .commands.hosts import HostCommands
 from .commands.repo import RepoCommands
 from .ui import UI, Abort
@@ -26,7 +27,7 @@ from .ui import UI, Abort
 __all__ = ["App", "main", "COMMANDS", "ALIASES"]
 
 
-class App(HostCommands, ActionCommands, RepoCommands, AdminCommands, Base):
+class App(HostCommands, ActionCommands, DeskCommands, RepoCommands, AdminCommands, Base):
     """One deckhand run: settings, terminal, Fleet connection, and every c_<command>."""
 
 

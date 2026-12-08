@@ -39,7 +39,7 @@ class CommandTests(unittest.TestCase):
         self.fake = FakeFleet({
             ident(PC): (200, {"host": PC}), ident(MAC): (200, {"host": MAC}), ident(OFF): (200, {"host": OFF}),
             ("GET", H + "/7"): (200, {"host": PC}),
-            ("GET", "/api/v1/fleet/teams?per_page=500"): (200, {"teams": [{"id": 3, "name": "Pilot"}, {"id": 4, "name": "Main"}]}),
+            ("GET", "/api/v1/fleet/fleets?per_page=500"): (200, {"teams": [{"id": 3, "name": "Pilot"}, {"id": 4, "name": "Main"}]}),
         })
         self.diag = self.tmp / "diag"
         self.diag.mkdir()
@@ -109,7 +109,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(self.deckhand("host", "--nope")[0], 2)
 
     def test_hosts_filters_build_the_query(self):
-        path = H + "?per_page=10&device_mapping=true&order_key=display_name&query=pc&status=online&team_id=3"
+        path = H + "?per_page=10&device_mapping=true&order_key=display_name&query=pc&status=online&fleet_id=3"
         self.fake.routes[("GET", path)] = (200, {"hosts": [PC]})
         rc, out, err = self.deckhand("hosts", "pc", "--status", "online", "--fleet", "pilot", "--limit", "10")
         self.assertEqual(rc, 0, err)
@@ -149,7 +149,7 @@ class CommandTests(unittest.TestCase):
         self.assertIn("matches several labels", err)
 
     def test_scripts_by_fleet_and_by_host(self):
-        self.fake.routes[("GET", "/api/v1/fleet/scripts?team_id=3&per_page=500")] = (200, {"scripts": [{"id": 1, "name": "fix.ps1"}]})
+        self.fake.routes[("GET", "/api/v1/fleet/scripts?fleet_id=3&per_page=500")] = (200, {"scripts": [{"id": 1, "name": "fix.ps1"}]})
         self.fake.routes[("GET", H + "/7/scripts?per_page=500")] = (200, {"scripts": [{"script_id": 1, "name": "fix.ps1"}]})
         rc, out, err = self.deckhand("scripts", "--fleet", "Pilot")
         self.assertEqual(rc, 0, err)
@@ -260,7 +260,7 @@ class CommandTests(unittest.TestCase):
         rc, _, err = self.deckhand("run", "PC-0001", "--saved", "fix.ps1", "--no-log", answers=["y"])
         self.assertEqual(rc, 1)
         self.assertIn("Script exited with code 3", err)
-        self.assertEqual(self.posts()[0][1], {"host_id": 7, "script_name": "fix.ps1", "team_id": 3})
+        self.assertEqual(self.posts()[0][1], {"host_id": 7, "script_name": "fix.ps1", "fleet_id": 3})
         self.assertFalse(self.logs.exists())
         self.fake.routes[("POST", "/api/v1/fleet/scripts/run/sync")] = (404, {"message": "not found"})
         rc, _, err = self.deckhand("run", "PC-0001", "--saved", "gone.ps1", answers=["y"])

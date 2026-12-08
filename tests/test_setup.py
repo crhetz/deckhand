@@ -69,7 +69,7 @@ class SetupFlowTests(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.conf = self.tmp / "config.json"
         self.fake = FakeFleet({("GET", "/api/v1/fleet/version"): (401, {"message": "Authentication required"}),
-                               ("GET", "/api/v1/fleet/me"): ME, ("GET", "/api/v1/fleet/teams?per_page=500"): TEAMS})
+                               ("GET", "/api/v1/fleet/me"): ME, ("GET", "/api/v1/fleet/fleets?per_page=500"): TEAMS})
         self.saved_tokens = []
         env = {k: v for k, v in os.environ.items() if not k.startswith("DECKHAND_") and k != "FLEET_API_TOKEN"}
         env["DECKHAND_CONFIG"] = str(self.conf)
@@ -191,8 +191,17 @@ class SetupFlowTests(unittest.TestCase):
         rc, out, _ = self.go(["", "n"], team=team)
         self.assertEqual(rc, 0, out)
         s = self.settings()
-        self.assertEqual((s["default_fleet"], s["logo"], s["browser"]), ("Pilot", str(logo), "Safari"))
+        self.assertEqual((s["default_fleet"], s["logo"], s["browser"]), ("Pilot", str(logo.resolve()), "Safari"))
         self.assertIn("Skipped. Run deckhand login again", out)
+
+    def test_team_file_support_list_is_next_to_it(self):
+        (self.tmp / "support.yml").write_text("title: Acme desk\n")
+        team = self.tmp / "team.json"
+        team.write_text(json.dumps({"fleet_url": self.fake.url, "team_name": "Acme", "support_file": "./support.yml"}))
+        rc, out, _ = self.go(["", "n"], team=team)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.settings()["support_file"], str((self.tmp / "support.yml").resolve()))
+        self.assertIn("Support desk list (deckhand serve)", out)
 
     def test_token_only_needs_a_url(self):
         rc, out, _ = self.go([], token_only=True)

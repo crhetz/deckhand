@@ -663,7 +663,12 @@ def push(app, title, all_ps=False):
             if git.live("fetch", "-q", "origin", "--prune"):
                 u.warn("git fetch failed: lint compares against your last fetch of origin/main.")
             base = git.base()
-            if cur != base and git("merge-base", "--is-ancestor", "HEAD", "origin/" + base, check=False).returncode == 0 and git.dirty():
+            state = _pr_state(git, cur) if cur not in (base, "HEAD") else ""
+            if cur not in (base, "HEAD") and state == "CLOSED":
+                new = _branch_name(app, title)
+                u.info("The PR for %s was closed without merging. Its work goes on a new branch, %s, with a new PR." % (cur, new))
+                git("switch", "-q", "-c", new)
+            elif cur != base and (state == "MERGED" or git("merge-base", "--is-ancestor", "HEAD", "origin/" + base, check=False).returncode == 0) and git.dirty():
                 u.info("Branch %s is already in %s (its PR merged). Moving the changes onto a fresh %s." % (cur, base, base))
                 git("stash", "push", "--include-untracked", "-q", "-m", "deckhand %s: move off %s" % (stamp(), cur))
                 git("switch", "-q", base)
@@ -673,6 +678,21 @@ def push(app, title, all_ps=False):
             return _finish(app, git, base, title, "Pushed with `deckhand push`.", all_ps, retry="deckhand push \"%s\"" % title)
         except GitError as e:
             u.die(str(e))
+
+
+def _branch_name(app, title):
+    return "%s%s-%s" % (app.cfg.branch_prefix, (re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40] or "change"),
+                        datetime.now().strftime("%Y%m%d-%H%M"))
+
+
+def _pr_state(git, branch):
+    """MERGED, CLOSED or OPEN for the newest PR from branch, or "" when gh is missing, signed out or knows none."""
+    gh = shutil.which("gh")
+    if not gh or subprocess.run([gh, "auth", "status", "--hostname", "github.com"], capture_output=True).returncode:
+        return ""
+    p = subprocess.run([gh, "pr", "list", "--head", branch, "--state", "all", "--limit", "1", "--json", "state",
+                        "--jq", ".[0].state // empty"], cwd=str(git.repo), capture_output=True, text=True)
+    return p.stdout.strip() if p.returncode == 0 else ""
 
 
 def _unpushed(git, cur):
@@ -703,8 +723,7 @@ def _finish(app, git, base, title, body, all_ps, retry, staged=False):
               "git config --global user.name \"Your Name\"", "git config --global user.email you@example.com")
     cur = git.branch()
     new_branch = cur in (base, "HEAD")
-    branch = "%s%s-%s" % (app.cfg.branch_prefix, (re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40] or "change"), datetime.now().strftime("%Y%m%d-%H%M")) \
-        if new_branch else cur
+    branch = _branch_name(app, title) if new_branch else cur
     git("add", "-A")
     stat = git("diff", "--cached", "--stat").rstrip()
     patch = Path(app.cfg.log_dir) / ("push-%s.patch" % stamp())

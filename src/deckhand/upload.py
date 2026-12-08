@@ -56,7 +56,7 @@ class Multipart:
 
 
 def find_hash(fleet, team_id, sha):
-    body = fleet.get("/api/v1/fleet/software/titles?team_id=%s&available_for_install=true&per_page=1000&hash_sha256=%s" % (team_id, sha),
+    body = fleet.get("/api/v1/fleet/software/titles?fleet_id=%s&available_for_install=true&per_page=1000&hash_sha256=%s" % (team_id, sha),
                      "Listing software in fleet %s" % team_id, label="Looking for this hash in Fleet") or {}
     for t in body.get("software_titles") or []:
         if (t.get("hash_sha256") or "") == sha:
@@ -121,7 +121,7 @@ def _reason(body):
 def _post_package(app, p, fields):
     """POST /software/package as multipart, streamed. Returns (status, parsed body)."""
     import urllib.request
-    mp = Multipart(fields, "software", str(p))  # no team_id = Unassigned, as the bash version
+    mp = Multipart(fields, "software", str(p))  # no fleet_id = Unassigned, as the bash version
     fl = app.fleet
     req = urllib.request.Request(app.cfg.fleet_url + "/api/v1/fleet/software/package", data=iter(mp), method="POST")
     req.add_header("Authorization", "Bearer " + fl.token())
@@ -148,13 +148,13 @@ def _post_package(app, p, fields):
 def _replace_old_copy(app, body):
     u, fleet = app.ui, app.fleet
     msg = json.dumps(body)
-    titles = (fleet.get("/api/v1/fleet/software/titles?team_id=0&available_for_install=true&per_page=1000",
+    titles = (fleet.get("/api/v1/fleet/software/titles?fleet_id=0&available_for_install=true&per_page=1000",
                         "Listing Unassigned software") or {}).get("software_titles") or []
     ids = [t["id"] for t in titles if t.get("name") and t["name"] in msg]
     if not ids:
         u.die("No Unassigned title matches that message.", "Check Software > Unassigned in Fleet.")
     for tid in ids:
-        t = (fleet.get("/api/v1/fleet/software/titles/%s?team_id=0" % quote(tid), "Reading title %s" % tid) or {}).get("software_title") or {}
+        t = (fleet.get("/api/v1/fleet/software/titles/%s?fleet_id=0" % quote(tid), "Reading title %s" % tid) or {}).get("software_title") or {}
         pk = [x for x in (t.get("packages") or []) + [t.get("software_package")] if x]
         label = "%s / %s" % (t.get("name"), ", ".join(sorted({str(x.get("version")) for x in pk})))
         if not pk or not all(ANY_MARKER in (x.get("install_script") or "") for x in pk):
@@ -163,7 +163,7 @@ def _replace_old_copy(app, body):
         if not u.confirm("Remove that older staging copy and upload this one?"):
             u.info("Stopped. Nothing changed.")
             return False
-        fleet.request("DELETE", "/api/v1/fleet/software/titles/%s/available_for_install?team_id=0" % quote(tid),
+        fleet.request("DELETE", "/api/v1/fleet/software/titles/%s/available_for_install?fleet_id=0" % quote(tid),
                       "Removing title %s" % tid, label="Removing the older staging copy")
         u.ok("Removed the older staging copy (title %s)." % tid)
     return True

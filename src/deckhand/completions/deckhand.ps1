@@ -2,7 +2,7 @@
 #   deckhand completion powershell | Out-String | Invoke-Expression
 Register-ArgumentCompleter -Native -CommandName deckhand, deckhand.exe -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
-    $cmds = 'host','hosts','tui','open','refetch','dex','run','install','diag','scripts','labels','ship','push',
+    $cmds = 'host','hosts','tui','serve','open','refetch','dex','run','install','diag','scripts','labels','ship','push',
             'preflight','check','sync','tidy','upload','login','doctor','completion','version','help'
     $words = @($commandAst.CommandElements | ForEach-Object { $_.ToString() })
     if ($wordToComplete -ne '' -and $words.Count -gt 0) { $words = $words[0..($words.Count - 2)] }
@@ -26,6 +26,7 @@ Register-ArgumentCompleter -Native -CommandName deckhand, deckhand.exe -ScriptBl
                 switch ($cmd) {
                     { $_ -in 'host', 'open' } { $hosts + @('--all', '--json') }
                     'refetch' { $hosts + @('--no-wait') }
+                    'serve'   { '--port', '--no-open', '--keep', '--check', '--example' }
                     'dex'     { '--fleet', '--logo', '--out', '--no-open' }
                     'install' { if ($pos -eq 2) { $hosts } else { '--list', '--json', '--no-wait', '--timeout' } }
                     'hosts'   { '--fleet', '--status', '--label', '--limit', '--json' }

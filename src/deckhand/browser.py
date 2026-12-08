@@ -78,3 +78,42 @@ def open_url(url, browser):
         raise BrowserError("%s could not open the link: %s" % (browser, e)) from e
     if p.returncode != 0:
         raise BrowserError("%s could not open the link: %s" % (browser, (p.stderr or p.stdout).strip()))
+
+
+CHROMIUM = ("microsoft edge", "edge", "msedge", "msedge.exe", "google chrome", "chrome", "chrome.exe", "chromium", "brave browser")
+
+
+def app_window_ok(browser):
+    """Edge, Chrome and other Chromium browsers can open a page as its own app window (--app)."""
+    b = os.path.basename(browser).lower()
+    return b in CHROMIUM or b.replace(".exe", "") in CHROMIUM
+
+
+def open_app(url, browser, size=(560, 120)):
+    """Opens url as an app window (no tabs or address bar) in a Chromium browser.
+    Raises BrowserError if the browser is missing or can't do app windows; the caller says so
+    and prints the link. Never switches to another browser."""
+    if not app_window_ok(browser):
+        raise BrowserError("%s can't open app windows (Edge or Chrome can)" % browser)
+    args = ["--app=" + url, "--window-size=%d,%d" % size]
+    if sys.platform == "darwin":
+        find(browser)
+        cmd = ["open", "-na", browser, "--args"] + args
+    else:
+        cmd = find(browser) + args
+    if sys.platform == "win32":  # pragma: no cover
+        try:
+            subprocess.Popen(cmd, creationflags=0x00000008 | 0x00000200, close_fds=True,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as e:
+            raise BrowserError("%s could not open the window: %s" % (browser, e)) from e
+        return
+    try:
+        if sys.platform == "darwin":
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            if p.returncode != 0:
+                raise BrowserError("%s could not open the window: %s" % (browser, (p.stderr or p.stdout).strip()))
+        else:
+            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise BrowserError("%s could not open the window: %s" % (browser, e)) from e

@@ -97,7 +97,7 @@ class ActionCommands:
         if file:
             body["script_contents"] = text
         else:
-            body["script_name"], body["team_id"] = saved, h["team_id"]
+            body["script_name"], body["fleet_id"] = saved, h["team_id"]
         t0 = time.time()
         try:
             r = self.fleet.request("POST", "/api/v1/fleet/scripts/run/sync", "Running the script on %s" % h["name"], body=body, timeout=330,

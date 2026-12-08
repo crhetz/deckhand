@@ -23,6 +23,7 @@ _deckhand() {
     'host:One host at a glance'
     'hosts:Find hosts by name, serial, user or IP'
     'tui:Full-screen host browser'
+    'serve:Support desk app window: curated checks and fixes'
     'open:Open a host (or Fleet) in your browser'
     'refetch:Ask a host to report fresh data now'
     'dex:Device experience dashboard in your browser'
@@ -62,6 +63,7 @@ _deckhand() {
                    '--label[hosts in a label]:label:' '--limit[max hosts]:number:' '--json[raw JSON]' '1:search:' ;;
         open)    _arguments $global '1:host:_deckhand_hosts' ;;
         refetch) _arguments $global '--no-wait[do not wait for the host]' '1:host:_deckhand_hosts' ;;
+        serve)   _arguments $global '--port[port]:port:' '--no-open[print the link]' '--keep[keep running after the window closes]' '--check[check the support file]' '--example[print an example support file]' ;;
         dex)     _arguments $global "--fleet[one fleet]:fleet:$fleets" '--logo[header logo]:logo:_files' '--out[page file]:file:_files' '--no-open[do not open the page]' ;;
         install) _arguments $global '(-l --list)'{-l,--list}'[what the host can install]' '--no-wait[queue and return]' \
                    '--json[raw JSON, with --list]' '--timeout[minutes to wait]:minutes:' '1:host:_deckhand_hosts' '2:package name:' ;;

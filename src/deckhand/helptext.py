@@ -57,6 +57,7 @@ def _help(h):
     h.cmd("refetch <host>", "Ask a host to send Fleet fresh data now")
     h.cmd("dex [--fleet <name>]", "Device experience dashboard with live data, in your browser")
     h.cmd("tui", "Full-screen host browser (keys, tabs, Ctrl+P)")
+    h.cmd("serve", "Support desk: look up a person or PC, curated checks and fixes")
     h.sec("Scripts on PCs")
     h.cmd("run <host> <file.ps1>", "Run a script file on one host (asks first)")
     h.cmd("run <host> --saved <name>", "Run a script from the host's fleet script library")
@@ -316,6 +317,33 @@ def _tidy(h):
     h.cmd("--apply", "Asks [y/N], then moves the listed folders and files to")
     h.line("%s and deletes the listed merged local branches" % (_short(str(trash_root())) + "/deckhand-tidy-<time>/"))
     h.line("(their work is on main; git reflog can bring one back). Nothing else changes.")
+
+
+def _serve(h):
+    h.title("deckhand serve [--port <n>] [--no-open] [--keep] [--check] [--example]")
+    h.line("The support desk: a small local page, opened as an app window in %s." % h.cfg.browser)
+    h.line("Look up a person, PC or serial; see the PC at a glance; run the checks and")
+    h.line("fixes on your team's curated list. Nothing else is shown or offered.")
+    h.line("")
+    h.line("The list is the support file (YAML): %s" % _short(h.cfg.support_file))
+    h.line("Each item names the lowest tier that sees it: help-desk (Fleet observer),")
+    h.line("it-support (observer+) or engineer (technician and up). Your tier comes from")
+    h.line("your own Fleet role, and Fleet still checks every call. %sAnything that changes" % h.YEL)
+    h.line("a PC asks first in the page.%s Runs are logged to %s." % (h.R, _short(h.cfg.log_dir + "/support-<month>.log")))
+    h.line("Only this computer can reach the page (127.0.0.1 and a one-time key).")
+    h.line("Close the window and it stops.")
+    h.sec("Options")
+    h.cmd("--port <n>", "Use this port (default: a free one)")
+    h.cmd("--no-open", "Print the link instead of opening a window")
+    h.cmd("--keep", "Keep running after the window closes (stop with Ctrl+C)")
+    h.cmd("--check", "Check the support file and show what each tier sees")
+    h.cmd("--example", "Print an example support file to start from")
+    h.sec("Settings")
+    h.line("\"support_file\": \"<path>\" in %s points at your team's list." % _short(str(config.config_path())))
+    h.sec("Examples")
+    h.ex("deckhand serve")
+    h.ex("deckhand serve --example > ~/deckhand/support.yml")
+    h.ex("deckhand serve --check")
 
 
 def _tui(h):

@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.2.0 (2026-12-08)
+- Works with Fleet 5 as well as Fleet 4, so upgrading the Fleet server doesn't break deckhand. deckhand now uses the new names that Fleet 4 already accepts: `/fleets` instead of `/teams`, `fleet_id` instead of `team_id`, and `/reports` instead of `/queries`. It reads answers under either name.
+- Two things differ between the versions, so deckhand asks the server for its version once per run: finding a host by name or serial (`/hosts/<name>` on Fleet 5, `/hosts/identifier/<name>` on Fleet 4) and a fleet's policies for `deckhand dex` (`/policies?fleet_id=` on Fleet 5). If the server doesn't report a version, deckhand stops with an error instead of guessing.
+- Fleet 5 sends the OS name and version as separate fields, and the host card, host lists, TUI and support desk join them back together ("Windows 11 Pro 24H2").
+- `deckhand doctor` shows which Fleet API paths deckhand uses.
+- Tests: a Fleet 5 fake server that answers 410 or 422 to removed paths and names, like the real one, and fails the test if deckhand asks for any of them.
+
+## 2.1.0 (2026-11-17)
+- New `deckhand serve` (also `deckhand desk`): a small local support desk window. Search a user or PC, see it at a glance (indicators with hover and drill-down, issues with their fixes on the same line), and run a curated list of reports, scripts and software installs or reinstalls.
+- The list lives in `support_file` (new setting, default `~/deckhand/support.yml`); `deckhand serve --example` prints a starting file and `--check` validates it and lists what each tier sees. Tiers follow your Fleet role (observer = help desk, observer+ = IT support, technician and up = engineer); a `never` list refuses scripts outright.
+- The window opens small (just the search line) and grows or shrinks to fit what it shows, up to 90% of the screen height.
+- A team settings file can carry `support_file` (`"./support.yml"` = next to the team file), so `deckhand login --from <team file>` sets up the team's list.
+- Local only: 127.0.0.1, a one-time key per window, Host and Origin checks, a confirmation for anything that changes a PC, and a run log in `log_dir`.
+- `deckhand ship` and `deckhand tidy`: a staging folder whose PR title is already a commit on main counts as merged, so it drops off the ready list and `tidy` offers to move it. Before, folders shipped with an older ship script (no shipped marker, files rewritten by apply.sh) kept showing as ready.
+
+## 2.0.3 (2026-11-13)
+- `deckhand push`: when the branch you're on had its PR closed without merging, the work goes on a new branch with a new PR instead of being added to the closed one (needs gh signed in; a merged PR was already handled). gh's answer also counts for merged PRs, so squash merges are caught.
+
 ## 2.0.2 (2026-11-13)
 - `deckhand login` ends with a short summary (fleet, default fleet, browser, gitops repo, DEX logo, tools) and one `[y/N]` to set up only what's missing; with nothing missing it offers to change things. A team file's answers are kept either way.
 - The one-line setup asks "Set up deckhand now?" and leaves deckhand working in the same window: a fresh login shell on macOS, a refreshed PATH on Windows.

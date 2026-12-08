@@ -73,11 +73,12 @@ class AdminCommands:
             u.check("ok", "API token", "from %s" % src)
             s, b = self.fleet.call("GET", "/api/v1/fleet/version", timeout=20, label="Checking Fleet")
             if 200 <= s < 300:
-                u.check("ok", "Fleet reachable", "version %s" % ((b or {}).get("version") or "?"))
+                ver = (b or {}).get("version") or "?"
+                u.check("ok", "Fleet reachable", "version %s (deckhand uses Fleet %s API paths)" % (ver, "5" if ver[:2].lstrip("v").startswith("5") else "4"))
                 s2, b2 = self.fleet.call("GET", "/api/v1/fleet/me", timeout=20, label="Checking your user")
                 if 200 <= s2 < 300:
                     usr = (b2 or {}).get("user") or {}
-                    role = usr.get("global_role") or ", ".join("%s on %s" % (t.get("role"), t.get("name")) for t in usr.get("teams") or []) or "no role"
+                    role = usr.get("global_role") or ", ".join("%s on %s" % (t.get("role"), t.get("name")) for t in usr.get("fleets") or usr.get("teams") or []) or "no role"
                     u.check("ok", "Signed in as", "%s (%s)" % (usr.get("name") or usr.get("email") or "?", role))
                 else:
                     u.check("warn", "Your user", "could not read /me (HTTP %03d)" % s2)

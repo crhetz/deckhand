@@ -31,6 +31,7 @@ from textual.widgets import (DataTable, Footer, Header, Input, Label, OptionList
 from textual.widgets.option_list import Option
 
 from . import __version__
+from .render import os_of
 
 BIN = [sys.executable, "-m", "deckhand"]
 CACHE_DIR = Path.home() / "deckhand/.cache"  # set by main()
@@ -81,7 +82,7 @@ def ident_of(h: dict) -> str:
 
 
 def team_of(h: dict) -> str:
-    return h.get("team_name") or h.get("fleet_name") or "Unassigned"
+    return h.get("fleet_name") or h.get("team_name") or "Unassigned"
 
 
 def user_of(h: dict) -> str:
@@ -361,7 +362,7 @@ class DeckhandTui(App):
             if status and (h.get("status") or "") != status:
                 continue
             if q:
-                hay = " ".join(str(x) for x in (name_of(h), h.get("hardware_serial"), user_of(h), h.get("os_version"),
+                hay = " ".join(str(x) for x in (name_of(h), h.get("hardware_serial"), user_of(h), os_of(h),
                                                   team_of(h), h.get("primary_ip"), h.get("hostname")) if x).lower()
                 if q not in hay:
                     continue
@@ -370,7 +371,7 @@ class DeckhandTui(App):
         t = self.query_one("#hosts", DataTable)
         t.clear()
         for h in out:
-            t.add_row(Text(name_of(h), style="bold"), h.get("hardware_serial") or "-", h.get("os_version") or "-",
+            t.add_row(Text(name_of(h), style="bold"), h.get("hardware_serial") or "-", os_of(h) or "-",
                       team_of(h), status_text(h.get("status") or ""), ago(h.get("seen_time")),
                       user_of(h) or Text("not mapped", style="dim"), key=str(h.get("id")))
         last = self.state.get("host")
@@ -464,7 +465,7 @@ class DeckhandTui(App):
         t.append("\n")
         kv("Serial", h.get("hardware_serial") or "-")
         kv("Model", " ".join(x for x in (h.get("hardware_vendor"), h.get("hardware_model")) if x) or "-")
-        kv("OS", h.get("os_version") or h.get("platform") or "-")
+        kv("OS", os_of(h) or "-")
         kv("Fleet", team_of(h))
         u = user_of(h)
         kv("User", u if u else Text("not mapped", style="dim"))

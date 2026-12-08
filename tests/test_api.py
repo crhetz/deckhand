@@ -18,7 +18,7 @@ class ApiTests(unittest.TestCase):
             ("GET", "/api/v1/fleet/hosts?query=zzz&per_page=20"): (200, {"hosts": []}),
             ("GET", "/api/v1/fleet/hosts/identifier/PC"): (404, {}),
             ("GET", "/api/v1/fleet/hosts?query=PC&per_page=20"): (200, {"hosts": [HOST, dict(HOST, id=43, display_name="PC-OTHER")]}),
-            ("GET", "/api/v1/fleet/teams?per_page=500"): (200, {"teams": [{"id": 3, "name": "Pilot"}, {"id": 4, "name": "Production"}, {"id": 5, "name": "Pilot Mac"}]}),
+            ("GET", "/api/v1/fleet/fleets?per_page=500"): (200, {"teams": [{"id": 3, "name": "Pilot"}, {"id": 4, "name": "Production"}, {"id": 5, "name": "Pilot Mac"}]}),
             ("GET", "/api/v1/fleet/me"): (401, {"message": "Authentication required", "errors": [{"name": "base", "reason": "Authentication required"}]}),
             ("GET", "/api/v1/fleet/boom"): (500, {"errors": [{"name": "base", "reason": "db down"}]}),
         })

@@ -174,13 +174,13 @@ def cmd_errors(d):
 
 
 def team_name(h):
-    return h.get("team_name") or h.get("fleet_name") or "Unassigned"
+    return h.get("fleet_name") or h.get("team_name") or "Unassigned"
 
 
 def team_id(h):
-    t = h.get("team_id")
+    t = h.get("fleet_id")
     if t is None:
-        t = h.get("fleet_id")
+        t = h.get("team_id")
     return 0 if t is None else t
 
 
@@ -213,7 +213,10 @@ def user_of(h):
 
 
 def os_of(h):
-    return h.get("os_version") or h.get("platform") or ""
+    name, ver = h.get("os_name") or "", h.get("os_version") or ""  # Fleet 5 splits them; Fleet 4 has it all in os_version
+    if name and not ver.startswith(name):
+        return ("%s %s" % (name, ver)).strip()
+    return ver or name or h.get("platform") or ""
 
 
 def cmd_hosts_table(d):
@@ -309,7 +312,7 @@ def cmd_host_card(d, argv):
 
 def cmd_team_find(d, argv):
     want = argv[0].lower()
-    teams = d.get("teams") or []
+    teams = d.get("fleets") or d.get("teams") or []
     exact = [t for t in teams if (t.get("name") or "").lower() == want]
     part = [t for t in teams if want in (t.get("name") or "").lower()]
     pick = exact or part
@@ -373,7 +376,7 @@ def cmd_run_body(argv):
             body["script_contents"] = f.read()
     else:
         body["script_name"] = val
-        body["team_id"] = int(argv[3])
+        body["fleet_id"] = int(argv[3])
     print(json.dumps(body))
 
 
@@ -394,7 +397,7 @@ def cmd_me(d):
     u = d.get("user") or {}
     role = u.get("global_role")
     if not role:
-        teams = u.get("teams") or []
+        teams = u.get("fleets") or u.get("teams") or []
         role = ", ".join("%s on %s" % (t.get("role"), t.get("name")) for t in teams) or "no role"
     print("%s\t%s" % (u.get("name") or u.get("email") or "?", role))
 

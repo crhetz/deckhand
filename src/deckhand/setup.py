@@ -79,7 +79,7 @@ class Setup:
             self.team = config.read_file(team_file)
             if not self.team:
                 raise config.ConfigError("%s has no settings in it (or is not there)." % team_file)
-            for k in ("logo", "repo", "fleetctl"):  # "./x" in a team file = next to that file
+            for k in ("logo", "repo", "fleetctl", "support_file"):  # "./x" in a team file = next to that file
                 v = self.team.get(k, "")
                 if v.startswith("./") or v.startswith(".\\"):
                     self.team[k] = str(Path(team_file).resolve().parent / v[2:])
@@ -175,7 +175,7 @@ class Setup:
             if not quiet:
                 self.u.die("The saved token does not work with %s." % url, "Run deckhand login again and replace it.")
             return None
-        role = me.get("global_role") or ", ".join("%s on %s" % (t.get("role"), t.get("name")) for t in me.get("teams") or []) or "no role"
+        role = me.get("global_role") or ", ".join("%s on %s" % (t.get("role"), t.get("name")) for t in me.get("fleets") or me.get("teams") or []) or "no role"
         self.u.ok("Signed in to Fleet as %s (%s)." % (me.get("name") or me.get("email") or "?", role))
         return me
 
@@ -186,7 +186,7 @@ class Setup:
         u.header("Default fleet")
         u.dim("  Used when a command has no --fleet. Enter skips.")
         try:
-            teams = (self.app.fleet.get("/api/v1/fleet/teams?per_page=500", "Listing fleets", label="Listing fleets") or {}).get("teams") or []
+            teams = self.app.fleet.list_fleets()
         except FleetError as e:
             u.error(str(e), *e.hints)
             return
@@ -357,6 +357,8 @@ class Setup:
                 out.append(text % t[k])
         if t.get("logo") and t["logo"] != "none":
             out.append("Logo on the DEX dashboard")
+        if t.get("support_file"):
+            out.append("Support desk list (deckhand serve)")
         return out
 
     # --- the whole thing -----------------------------------------------------------------------

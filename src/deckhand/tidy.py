@@ -5,8 +5,8 @@
 
 What it looks for
   layout     anything at the top of the root folder that is not in the layout
-  staging    staging folders whose files are all already on main (shipped), or that a newer
-             version of the same staging folder replaced (superseded)
+  staging    staging folders whose files are all already on main (shipped), whose PR title is a
+             commit on main (merged), or that a newer version of the same staging folder replaced (superseded)
   logs       files in logs/ older than LOG_DAYS
   cache      files in .cache/ older than CACHE_DAYS
   branches   local gitops-repo branches already merged into main, or whose GitHub branch is gone
@@ -22,6 +22,7 @@ Standard library only (Python 3.9).
 from __future__ import annotations
 
 import datetime as dt
+import json
 import os
 import pathlib
 import re
@@ -51,6 +52,8 @@ NOT_SHIPPED = re.compile(r"(^|/)(apply[\w.-]*\.(sh|py)|ship\.json|\.[\w-]*shippe
                          r"source/.*|tests?/.*|x/.*|__pycache__/.*|\.DS_Store)$")
 TRASH = "Trash"  # short word in report rows
 VERSIONED = re.compile(r"^(.*?)-(\d+(?:\.\d+)+)$")
+# The PR title in an older apply.sh: its last `<name>-push.sh "Title"` line.
+TITLE_IN_APPLY = re.compile(r'[\w-]*push\.sh \\?"([^"\\]*)\\?"')
 
 
 class Report:
@@ -121,6 +124,27 @@ def main_blobs(repo):
     return {line.split()[2] for line in out.splitlines() if line.split()[1] == "blob"}
 
 
+def main_subjects(repo):
+    """Every commit subject on main. A shipped PR's title is one of them (its own commit, or the squash)."""
+    code, out = git(repo, "log", "--format=%s", "main")
+    return None if code else {line.strip() for line in out.splitlines() if line.strip()}
+
+
+def staged_title(d):
+    """The PR title a staging folder ships under: ship.json "title", else apply.sh's push line."""
+    m = d / "ship.json"
+    if m.is_file():
+        try:
+            return (json.loads(m.read_text(encoding="utf-8")).get("title") or "").strip()
+        except (OSError, ValueError, AttributeError):
+            return ""
+    a = d / "apply.sh"
+    if a.is_file():
+        found = TITLE_IN_APPLY.findall(a.read_text(encoding="utf-8", errors="replace"))
+        return found[-1].strip() if found else ""
+    return ""
+
+
 def blob_id(path):
     try:
         p = subprocess.run(["git", "hash-object", "--", str(path)], capture_output=True, text=True)
@@ -168,10 +192,11 @@ def staging_dirs(root):
 
 
 def classify_staging(root, repo_name):
-    """Every staging folder with its state: shipped (all files on main), superseded (a newer
-    version of the same name exists) or active. Returns (main readable, [dict])."""
+    """Every staging folder with its state: shipped (all files on main), merged (a commit on main has
+    its PR title), superseded (a newer version of the same name exists) or active. Returns (main readable, [dict])."""
     dirs = staging_dirs(root)
     blobs = main_blobs(root / repo_name) if dirs else set()
+    subjects = main_subjects(root / repo_name) if dirs else set()
     newest = {}  # staging-setup-status-0.14.3 -> setup-status
     for d in dirs:
         m = VERSIONED.match(d.name.replace("staging-", "", 1))
@@ -185,8 +210,11 @@ def classify_staging(root, repo_name):
         shipped = sum(1 for f in files if blobs is not None and blob_id(f) in blobs)
         m = VERSIONED.match(d.name.replace("staging-", "", 1))
         newer = newest.get(m.group(1), (None, d.name))[1] if m else d.name
-        state = "shipped" if files and shipped == len(files) else "superseded" if newer != d.name else "active"
-        out.append({"dir": d, "state": state, "newer": newer, "shipped": shipped, "files": len(files), "days": age_days(d)})
+        title = staged_title(d)
+        state = ("shipped" if files and shipped == len(files) else "merged" if title and subjects and title in subjects
+                 else "superseded" if newer != d.name else "active")
+        out.append({"dir": d, "state": state, "newer": newer, "shipped": shipped, "files": len(files), "days": age_days(d),
+                    "title": title})
     return blobs is not None, out
 
 
@@ -205,6 +233,9 @@ def check_staging(rep, root, plan, repo_name):
         if it["state"] == "shipped":
             plan.append({"move": str(d), "why": "shipped: every file is on main"})
             done.append(label + "  shipped -> " + TRASH)
+        elif it["state"] == "merged":
+            plan.append({"move": str(d), "why": "merged: main has a commit titled \"%s\"" % it["title"]})
+            done.append(label + "  merged -> " + TRASH)
         elif it["state"] == "superseded":
             plan.append({"move": str(d), "why": "superseded by " + it["newer"]})
             done.append(label + "  replaced by " + it["newer"] + " -> " + TRASH)

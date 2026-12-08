@@ -20,7 +20,9 @@ class FakeFleet:
                 n = int(self.headers.get("Content-Length") or 0)
                 body = self.rfile.read(n) if n else b""
                 fake.requests.append((self.command, self.path, dict(self.headers), body))
-                status, payload = fake.routes.get((self.command, self.path), (404, {"message": "Resource Not Found"}))
+                default = (200, {"version": "4.96.0"}) if (self.command, self.path) == ("GET", "/api/v1/fleet/version") else \
+                    (404, {"message": "Resource Not Found"})  # deckhand asks the version to pick Fleet 4 or 5 paths
+                status, payload = fake.routes.get((self.command, self.path), default)
                 if callable(status):  # a route can be a function of the requests so far: (fn, None)
                     status, payload = status(fake)
                 raw = json.dumps(payload).encode()

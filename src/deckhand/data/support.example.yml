@@ -1,0 +1,136 @@
+# deckhand serve: the support desk's curated list.
+# Only what is in this file shows up. Anything not listed is never shown or offered.
+#
+# who: the lowest tier that sees an item
+#   help-desk   Fleet observer      (reports must have "observers can run" in Fleet)
+#   it-support  Fleet observer+
+#   engineer    Fleet technician, maintainer or admin   (default)
+# Your tier comes from your own Fleet role; Fleet still checks every call.
+#
+# Check it any time:  deckhand serve --check
+
+title: Support Desk
+# email_domain: example.com     # lets people search by username ("jdoe" finds jdoe@example.com)
+refetch: it-support             # who gets the Refresh button (help-desk | it-support | engineer | off)
+
+# What the at-a-glance row shows, left to right. Keep it to about seven.
+# An area is healthy unless one of its problems matches (first match wins):
+#   label:  the host is in this Fleet label
+#   policy: the host fails this Fleet policy
+# builtin areas read the host's own details: disk | uptime | user | encryption
+areas:
+  - id: user
+    name: Sign-in
+    icon: user
+    builtin: user
+    checks: [who-is-signed-in]
+
+  - id: network
+    name: Network
+    icon: net
+    ok: Connected
+    problems:
+      - label: "VPN - Not installed"
+        say: VPN client is not installed
+        level: bad
+        fix: [vpn-install]
+      - label: "VPN - Tunnel down"
+        say: VPN tunnel is down
+        detail: The client runs but the tunnel is not up.
+        level: bad
+        fix: [vpn-reinstall]
+    checks: [vpn-health]
+
+  - id: security
+    name: Security
+    icon: shield
+    ok: Protected
+    problems:
+      - label: "EDR - Not running"
+        say: EDR sensor is not running
+        level: bad
+        fix: [edr-reinstall]
+      - label: "EDR - Not connected"
+        say: EDR sensor only partly working
+        detail: The sensor runs but has not reached its cloud.
+        level: warn
+        fix: [edr-reinstall]
+    checks: [edr-health]
+
+  - id: disk
+    name: Disk
+    icon: disk
+    builtin: disk
+    warn_below: 20        # percent free
+    bad_below: 10
+
+  - id: restarts
+    name: Restarts
+    icon: clock
+    builtin: uptime
+    warn_days: 14
+    bad_days: 30
+    fix: [restart]
+
+  - id: encryption
+    name: Encryption
+    icon: lock
+    builtin: encryption
+
+actions:
+  # reports: a saved report run live on the one PC (read only)
+  - id: who-is-signed-in
+    title: Who is signed in
+    report: "Support - Signed-in users"
+    who: help-desk
+
+  - id: vpn-health
+    title: VPN health
+    report: "VPN client health"
+    who: it-support
+
+  - id: edr-health
+    title: EDR health
+    report: "EDR sensor health"
+    who: it-support
+
+  # scripts: a saved script from the PC's fleet. asks_first marks one that changes the PC.
+  - id: triage
+    title: Device triage
+    about: Health, identity, security and recent changes in one pass.
+    script: Get-DeviceTriage.ps1
+    who: engineer
+
+  - id: restart
+    title: Restart PC
+    icon: power
+    script: Restart-Device.ps1
+    who: engineer
+    asks_first: Restarts the PC. Anything the user has not saved is lost.
+
+  # software: a package the PC's fleet offers. Always asks first.
+  - id: vpn-install
+    title: Install VPN client
+    software: VPN Client
+    do: install
+    who: engineer
+    asks_first: Installs the VPN client. The user may be asked to sign in.
+
+  - id: vpn-reinstall
+    title: Reinstall VPN client
+    software: VPN Client
+    do: reinstall
+    who: engineer
+    asks_first: Removes and reinstalls the VPN client. The user is offline for a minute or two.
+
+  - id: edr-reinstall
+    title: Reinstall EDR sensor
+    software: EDR Sensor
+    do: reinstall
+    who: engineer
+    asks_first: Removes and reinstalls the EDR sensor. The PC is unprotected for a few minutes.
+
+# Refused even if someone adds them above.
+never:
+  - Wipe-Device.ps1
+  - Remove-UserProfiles.ps1

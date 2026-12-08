@@ -38,6 +38,7 @@ DEFAULTS = {
     "log_dir": str(_root() / "logs"),
     "cache_dir": str(_root() / ".cache"),
     "logo": "none",           # deckhand dex header: "none" or the path to an image
+    "support_file": str(_root() / "support.yml"),  # deckhand serve: the curated support list (YAML)
     "branch_prefix": "deckhand/",           # branches made by ship / push
     "check_script": "",       # repo-relative Python script run by preflight and check (e.g. ci/check.py)
     "lint_script": "",        # repo-relative PowerShell lint script; empty = the bundled one
@@ -65,6 +66,7 @@ class Config:
     log_dir: str
     cache_dir: str
     logo: str
+    support_file: str
     branch_prefix: str
     check_script: str
     lint_script: str
@@ -123,7 +125,7 @@ def load(env=None, path: Path | None = None) -> Config:
         raise ConfigError("fleet_url must start with https:// (got %r from %s)" % (values["fleet_url"], source["fleet_url"]))
     if values["team_color"] and not re.match(r"^#[0-9A-Fa-f]{6}$", values["team_color"]):
         raise ConfigError("team_color must look like #1A3564 (got %r from %s)" % (values["team_color"], source["team_color"]))
-    for k in ("repo", "tools_dir", "diag_dir", "log_dir", "cache_dir", "fleetctl"):
+    for k in ("repo", "tools_dir", "diag_dir", "log_dir", "cache_dir", "fleetctl", "support_file"):
         values[k] = os.path.expanduser(values[k])
     names = {f.name for f in fields(Config)} - {"source"}
     return Config(source=source, **{k: values[k] for k in names})
