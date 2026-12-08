@@ -17,6 +17,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import endpoints as E
 from .api import Fleet, FleetError, renamed
 
 PKG = Path(__file__).resolve().parent
@@ -40,8 +41,7 @@ def num(v):
 
 def find_report(fleet: Fleet, team_id, name):
     """The report's id in this fleet. A missing report is an error with the names that do exist."""
-    path = "/api/v1/fleet/reports?per_page=1000" + ("&fleet_id=%d" % team_id if team_id else "")
-    qs = renamed(fleet.get(path, "Listing reports", label="Looking for report %s" % name), "reports", "queries", [])
+    qs = renamed(fleet.get(E.reports(team_id), "Listing reports", label="Looking for report %s" % name), "reports", "queries", [])
     hit = [q for q in qs if q.get("name") == name]
     if not hit:
         dex = sorted(q.get("name", "") for q in qs if "DEX" in q.get("name", ""))
@@ -52,7 +52,7 @@ def find_report(fleet: Fleet, team_id, name):
 
 
 def report_rows(fleet: Fleet, qid, label):
-    body = fleet.get("/api/v1/fleet/reports/%d/report" % qid, "Reading %s" % label, label="Reading %s" % label) or {}
+    body = fleet.get(E.report_results(qid), "Reading %s" % label, label="Reading %s" % label) or {}
     return body.get("results") or []
 
 
@@ -162,8 +162,7 @@ def collect(fleet: Fleet, team_id, team_name, logo, history_file: Path, now=None
     if not rows:
         raise FleetError("The report '%s' has no results in %s yet." % (REPORT, team_name),
                          ["Fleet fills it as PCs run it (hourly). Check back later, or look at the report in Fleet."])
-    tq = "&fleet_id=%d" % team_id if team_id else ""
-    hosts = (fleet.get("/api/v1/fleet/hosts?per_page=1000&device_mapping=true" + tq,
+    hosts = (fleet.get(E.hosts(1000, fleet_id=team_id or None),
                        "Listing hosts", label="Listing %s PCs" % team_name) or {}).get("hosts") or []
     hosts = [h for h in hosts if h.get("platform") == "windows"]
     try:

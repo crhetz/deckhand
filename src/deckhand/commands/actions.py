@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .. import render
+from .. import endpoints as E
 from ..api import FleetError
 from ..ui import Abort, duration, size
 
@@ -100,7 +101,7 @@ class ActionCommands:
             body["script_name"], body["fleet_id"] = saved, h["team_id"]
         t0 = time.time()
         try:
-            r = self.fleet.request("POST", "/api/v1/fleet/scripts/run/sync", "Running the script on %s" % h["name"], body=body, timeout=330,
+            r = self.fleet.request("POST", E.SCRIPT_RUN_SYNC, "Running the script on %s" % h["name"], body=body, timeout=330,
                                    label="Running on %s %s(Fleet waits up to 5 min)%s" % (h["name"], u.D, u.R))
         except FleetError as e:
             if saved and e.status == 404:
@@ -186,7 +187,7 @@ class ActionCommands:
             self.ui.usage_die("Which host?", "deckhand refetch <host>")
         h = self.resolve(ident)
         try:
-            self.fleet.post("/api/v1/fleet/hosts/%s/refetch" % h["id"], "Asking %s to refetch" % h["name"], timeout=30,
+            self.fleet.post(E.host_refetch(h["id"]), "Asking %s to refetch" % h["name"], timeout=30,
                             label="Asking %s for fresh data" % h["name"])
         except FleetError as e:
             self.fail(e)
@@ -202,7 +203,7 @@ class ActionCommands:
         def poll():
             while True:
                 time.sleep(5)
-                st, body = self.fleet.call("GET", "/api/v1/fleet/hosts/%s" % h["id"], timeout=30)
+                st, body = self.fleet.call("GET", E.host(h["id"]), timeout=30)
                 if not 200 <= st < 300:
                     raise self.fleet.explain("Checking on %s" % h["name"], st, body)
                 if not ((body or {}).get("host") or {}).get("refetch_requested"):
@@ -255,7 +256,7 @@ class ActionCommands:
             self.ui.usage_die("Which host?", "deckhand install <host> <package>   or   deckhand install <host> --list")
         u = self.ui
         h = self.resolve(ident)
-        sw_path = "/api/v1/fleet/hosts/%s/software?available_for_install=true&per_page=500" % h["id"]
+        sw_path = E.host_software(h["id"])
         body = self.get(sw_path, "Listing software for %s" % h["name"], label="Loading what %s can install" % h["name"])
         if js:
             self.out(json.dumps(body))
@@ -302,7 +303,7 @@ class ActionCommands:
             u.info("Stopped. Nothing was installed.")
             return 0
         try:
-            self.fleet.post("/api/v1/fleet/hosts/%s/software/%s/install" % (h["id"], tid), "Installing %s on %s" % (name, h["name"]),
+            self.fleet.post(E.host_software_install(h["id"], tid), "Installing %s on %s" % (name, h["name"]),
                             label="Asking Fleet to install %s" % name)
         except FleetError as e:
             self.fail(e)
@@ -341,7 +342,7 @@ class ActionCommands:
             return 4
         fst, uuid = res
         out = ""
-        s, b = (0, None) if uuid == "-" else self.fleet.call("GET", "/api/v1/fleet/software/install/%s/results" % uuid, timeout=30,
+        s, b = (0, None) if uuid == "-" else self.fleet.call("GET", E.software_install_result(uuid), timeout=30,
                                                             label="Getting the install output")
         if 200 <= s < 300:
             r = (b or {}).get("results") or {}

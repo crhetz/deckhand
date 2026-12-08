@@ -524,7 +524,7 @@ class DeckhandTui(App):
             return
         titles = (sw or {}).get("software") or []
         for x in sorted(titles, key=lambda x: (x.get("display_name") or x.get("name") or "").lower()):
-            pkg = x.get("software_package") or x.get("app_store_app") or {}
+            pkg = x.get("package") or x.get("software_package") or x.get("app_store_app") or {}
             st = x.get("status") or ("installed" if x.get("installed_versions") else "")
             style = {"installed": "green", "failed_install": "red", "pending_install": "yellow"}.get(st, "dim")
             t.add_row(x.get("display_name") or x.get("name") or "?", pkg.get("version") or "-",
@@ -653,7 +653,7 @@ class DeckhandTui(App):
             return
         opts = []
         for x in titles:
-            pkg = x.get("software_package") or x.get("app_store_app") or {}
+            pkg = x.get("package") or x.get("software_package") or x.get("app_store_app") or {}
             st = (x.get("status") or ("installed" if x.get("installed_versions") else "not installed")).replace("_", " ")
             opts.append((str(x.get("id")), "%s  %s  (%s)" % (x.get("display_name") or x.get("name"), pkg.get("version") or "", st)))
 

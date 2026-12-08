@@ -13,7 +13,12 @@
 | Command | What it does |
 | --- | --- |
 | `deckhand host <name\|serial>` | One host at a glance: status, user, OS, disk, failing policies, labels |
-| `deckhand hosts [search]` | Find hosts by name, serial, user email or IP |
+| `deckhand hosts [search]` | Find hosts by name, serial, user email or IP; filters `--failing <policy>`, `--mdm-off`, `--not-seen 7d`, `--low-disk <GB>`, `--csv` |
+| `deckhand activity <host>` | What happened on a PC: scripts, installs, MDM commands, and what's queued |
+| `deckhand ask <host> <question>` | Ask a PC now (live, read-only): a saved question such as `disk` or `reboot-pending`, or SQL; `--label` asks a whole label |
+| `deckhand software <app>` | Which versions are out there and on how many PCs; `--hosts`, `--missing`, `--vulnerable` |
+| `deckhand csp <host> <path>` | Read one Windows MDM policy (CSP) value, never a change |
+| `deckhand access [person\|fleet]` | Who has which Fleet role, per fleet |
 | `deckhand tui` | Full-screen host browser (see below) |
 | `deckhand dex` | DEX dashboard in your browser (see below) |
 | `deckhand serve` | Support desk window: look up a user or PC, see it at a glance, run curated checks and fixes (see below) |
@@ -24,6 +29,7 @@
 | `deckhand diag <host> <name>` | Run a diagnostic script from your diag folder |
 | `deckhand scripts`, `deckhand labels` | List scripts and labels |
 | `deckhand ship`, `push`, `preflight`, `check`, `sync`, `tidy`, `upload` | Work with your gitops repo |
+| `deckhand drift`, `export` | What Fleet has that the repo doesn't (and back); turn a UI-made label, report, policy or script into a staging folder |
 | `deckhand login` (or `setup`) | Step-by-step setup: Fleet URL, token, then only what's missing |
 | `deckhand doctor`, `completion`, `version` | Checks and shell completion |
 
@@ -33,7 +39,7 @@ Nothing organization-specific is built in. You point it at your Fleet and your f
 
 ## Repo layout
 
-- `src/deckhand/`: the tool. `cli.py` reads the command line; the commands live in `commands/` (`hosts.py` look-ups, `actions.py` run/refetch/install/diag, `repo.py` the gitops repo, `admin.py` login/doctor/tui/help). `setup.py` is the step-by-step login, `api.py` talks to Fleet, `ui.py` draws the terminal output.
+- `src/deckhand/`: the tool. `cli.py` reads the command line; the commands live in `commands/` (`registry.py` lists every command and option once: parsing, help and completions come from it; `hosts.py` and `lookups.py` look-ups, `questions.py` ask/software/csp, `actions.py` run/refetch/install/diag, `repo.py` and `fleetrepo.py` the gitops repo, `admin.py` login/doctor/tui/help). Every Fleet API path is in `endpoints.py`; `gitops/` is the ship/push/preflight package. `setup.py` is the step-by-step login, `api.py` talks to Fleet, `ui.py` draws the terminal output.
 - `tests/`: unit and end-to-end tests against a fake Fleet (see Development).
 - `install/`: the one-line setups `get.sh` (macOS) and `get.ps1` (Windows), and the installers they run, `install.sh` and `Install-Deckhand.ps1`. Run from a clone, the installers install that folder editable, so `git pull` updates the tool.
 - Runtime files stay out of git: logs, caches and the fleetctl download live under the deckhand folder (`DECKHAND_ROOT`, default `~/deckhand`), settings in `~/.config/deckhand`.
@@ -117,6 +123,7 @@ The token goes into Keychain on a Mac or Credential Manager on Windows. It's nev
 | `tools_dir`, `diag_dir`, `log_dir`, `cache_dir` | under `~/deckhand` | Working folders |
 | `logo` | none | Path to an image for the `deckhand dex` page header |
 | `support_file` | `~/deckhand/support.yml` | The curated list `deckhand serve` shows |
+| `questions_file` | `~/deckhand/questions.yml` | Your team's saved questions for `deckhand ask`, added to the built-in ones |
 | `team_name`, `team_color` | none | A team edition: `deckhand version`, help, doctor and the TUI say "<name> edition", in that color (`#RRGGBB`) |
 | `branch_prefix` | `deckhand/` | Branches made by `ship` and `push` |
 | `check_script` | none | Repo-relative Python check that `preflight` and `check` run (e.g. `ci/check.py`) |
@@ -217,6 +224,7 @@ PYTHONPATH=tests python3 -m unittest discover -s tests
 The tests need no Fleet and no network: `tests/fakefleet.py` is a small local Fleet API.
 - `test_commands.py` runs every everyday command (host, hosts, labels, scripts, open, refetch, run, install, diag), including the `[y/N]` answers and the refusal without a terminal.
 - `test_gitops.py` runs ship, push, sync and upload end to end against a local git origin and a stand-in fleetctl.
+- `test_v23.py` covers ask, software, csp, activity, access, the hosts filters, drift, export and doctor's fleetctl check, and that every command in the registry has code, help and completions.
 - `test_setup.py` walks through `deckhand login` with scripted answers; `test_tui.py` drives the TUI headless (skipped without Textual).
 
 CI runs on macOS, Windows and Linux, plus the Mac's own Python 3.9, and the Windows jobs also do real installs with `Install-Deckhand.ps1`.

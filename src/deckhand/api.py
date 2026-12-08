@@ -14,6 +14,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from . import endpoints as E
 from . import secrets
 from .config import Config
 
@@ -169,7 +170,7 @@ class Fleet:
         """Fleet's major version (4 or 5), asked once per run. Unknown = an error, never a guess:
         the two versions need different paths for host lookups and policies."""
         if self._major is None:
-            v = str((self.get("/api/v1/fleet/version", "Reading Fleet's version", label="Checking Fleet's version") or {}).get("version") or "")
+            v = str((self.get(E.VERSION, "Reading Fleet's version", label="Checking Fleet's version") or {}).get("version") or "")
             m = re.match(r"v?(\d+)\.", v)
             if not m:
                 raise FleetError("Fleet did not say which version it runs ('%s')." % v,
@@ -178,21 +179,15 @@ class Fleet:
         return self._major
 
     def host_by_identifier_path(self, ident):
-        """Fleet 5 looks hosts up by serial, UUID or hostname in /hosts/:id; Fleet 4 needs /hosts/identifier/."""
-        if self.server_major() >= 5:
-            return "/api/v1/fleet/hosts/" + quote(ident)
-        return "/api/v1/fleet/hosts/identifier/" + quote(ident)
+        return E.host_by_identifier(ident, self.server_major())
 
     def fleet_policies(self, fleet_id, label="Reading policies"):
         """A fleet's policies plus the global ones it inherits, on Fleet 4 or 5."""
-        if self.server_major() >= 5:
-            body = self.get("/api/v1/fleet/policies?fleet_id=%d&merge_inherited=true&per_page=500" % fleet_id, "Reading policies", label=label) or {}
-            return body.get("policies") or []
-        body = self.get("/api/v1/fleet/fleets/%d/policies" % fleet_id, "Reading policies", label=label) or {}
-        return (body.get("policies") or []) + (body.get("inherited_policies") or [])
+        body = self.get(E.fleet_policies(fleet_id, self.server_major()), "Reading policies", label=label) or {}
+        return (body.get("policies") or []) + (body.get("inherited_policies") or [])  # Fleet 5 merges them into policies
 
     def list_fleets(self, label="Listing fleets"):
-        body = self.get("/api/v1/fleet/fleets?per_page=500", "Listing fleets", label=label) or {}
+        body = self.get(E.fleets(), "Listing fleets", label=label) or {}
         return renamed(body, "fleets", "teams", [])
 
     # --- lookups -------------------------------------------------------------------
@@ -221,12 +216,12 @@ class Fleet:
             return (body or {}).get("host") or {}, None, []
         if status != 404:
             raise self.explain("Finding host %s" % ident, status, body)
-        hosts = (self.get("/api/v1/fleet/hosts?query=%s&per_page=20" % quote(ident), "Searching hosts",
+        hosts = (self.get(E.host_search(ident), "Searching hosts",
                           label="Searching for %s" % ident) or {}).get("hosts") or []
         if not hosts:
             raise FleetError("No host matches '%s'." % ident, ["Try part of the name or serial:  deckhand hosts %s" % ident.split(".")[0]])
         if len(hosts) > 1:
             return None, None, hosts
-        h = self.get("/api/v1/fleet/hosts/%s" % hosts[0]["id"], "Loading host", label="Loading host")
+        h = self.get(E.host(hosts[0]["id"]), "Loading host", label="Loading host")
         return (h or {}).get("host") or {}, "No exact match for '%s'; using the one host that matches: %s" % (
             ident, host_name(hosts[0])), []

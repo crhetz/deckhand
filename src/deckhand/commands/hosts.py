@@ -7,7 +7,8 @@ import sys
 from pathlib import Path
 
 from .. import browser, config, render
-from ..api import FleetError, host_name, quote
+from .. import endpoints as E
+from ..api import FleetError, host_name
 
 
 class HostCommands:
@@ -36,53 +37,89 @@ class HostCommands:
 
     # ======================================================================== hosts
     def c_hosts(self, args):
-        q, fleet, status, limit, js, label = "", "", "", "50", False, ""
-        i = 0
-        while i < len(args):
-            a = args[i]
-            if a in ("--fleet", "--status", "--label", "--limit"):
-                val = self.need_val(a, args, i)
-                i += 1
-                if a == "--fleet":
-                    fleet = val
-                elif a == "--status":
-                    status = val
-                elif a == "--label":
-                    label = val
-                else:
-                    limit = val
-            elif a == "--json":
-                js = True
-            elif a.startswith("-"):
-                self.bad_option(a)
-            else:
-                q = a if not q else q + " " + a
-            i += 1
-        if not limit.isdigit():
-            self.ui.usage_die("--limit takes a number.", "Run: deckhand hosts --help")
-        if status not in ("", "online", "offline"):
-            self.ui.usage_die("--status is online or offline.", "Run: deckhand hosts --help")
+        opts, pos = self.parse(args)
+        q, fleet, status, label = " ".join(pos), opts.get("--fleet", ""), opts.get("--status", ""), opts.get("--label", "")
+        limit = opts.get("--limit", "50")
         if label:
-            return self.label_hosts(label, js)
-        path = "/api/v1/fleet/hosts?per_page=%s&device_mapping=true&order_key=display_name" % limit
-        if q:
-            path += "&query=" + quote(q)
-        if status:
-            path += "&status=" + status
-        team_name = ""
+            return self.label_hosts(label, opts.get("--json"))
+        team_name, tid = "", None
         if fleet:
             try:
                 tid, team_name = self.fleet.find_team(fleet)
             except FleetError as e:
                 self.fail(e)
-            path += "&fleet_id=%s" % tid
-        body = self.get(path, "Searching hosts", label="Searching hosts" + (" for " + q if q else ""))
-        if js:
+        extra, what = [], []
+        pol = opts.get("--failing") or opts.get("--passing")
+        if opts.get("--failing") and opts.get("--passing"):
+            self.ui.usage_die("--failing or --passing, not both.")
+        if pol:
+            p = self.find_policy(pol, tid)
+            resp = "failing" if opts.get("--failing") else "passing"
+            extra += [("policy_id", p["id"]), ("policy_response", resp)]
+            what.append("%s %s" % (resp, p["name"]))
+        if opts.get("--mdm-pending") or opts.get("--mdm-off"):
+            if opts.get("--mdm-pending") and opts.get("--mdm-off"):
+                self.ui.usage_die("--mdm-pending or --mdm-off, not both.")
+            extra.append(("mdm_enrollment_status", "pending" if opts.get("--mdm-pending") else "unenrolled"))
+            what.append("MDM pending" if opts.get("--mdm-pending") else "MDM off")
+        if opts.get("--low-disk"):
+            extra.append(("low_disk_space", opts["--low-disk"]))
+            what.append("under %s GB free" % opts["--low-disk"])
+        not_seen = _duration(opts["--not-seen"]) if opts.get("--not-seen") else None
+        if opts.get("--not-seen") and not_seen is None:
+            self.ui.usage_die("--not-seen takes a time like 7d, 12h or 30m.")
+        if not_seen is not None:
+            if status == "online":
+                self.ui.usage_die("--not-seen finds offline hosts; drop --status online.")
+            status = "offline"
+            what.append("not seen for %s" % opts["--not-seen"])
+        if not_seen is None:
+            path = E.hosts(limit, query=q or None, status=status or None, fleet_id=tid, order_key="display_name", extra=extra)
+            body = self.get(path, "Searching hosts", label="Searching hosts" + (" for " + q if q else ""))
+        else:  # Fleet can't filter by last seen: read every offline host, keep the old ones
+            from datetime import datetime, timezone
+            cutoff = datetime.now(timezone.utc).timestamp() - not_seen
+            hosts, page = [], 0
+            while True:
+                got = self.get(E.hosts(500, query=q or None, status="offline", fleet_id=tid, order_key="display_name", extra=extra, page=page),
+                               "Searching hosts", label="Reading offline hosts").get("hosts") or []
+                hosts += [h for h in got if _seen_before(h, cutoff)]
+                if len(got) < 500:
+                    break
+                page += 1
+            body = {"hosts": hosts[:int(limit)]}
+        if opts.get("--json"):
             self.out(json.dumps(body))
             return 0
-        what = ("matching '%s' " % q if q else "") + ("in %s " % team_name if fleet else "") + ("(%s)" % status if status else "")
-        self.show_hosts(body, int(limit), what.rstrip())
+        if opts.get("--csv"):
+            rows = [[host_name(h), h.get("hardware_serial"), render.os_of(h), render.team_name(h), h.get("status"),
+                     h.get("seen_time"), render.user_of(h)] for h in body.get("hosts") or []]
+            self.emit(["Name", "Serial", "OS", "Fleet", "Status", "Last seen", "User"], rows, opts)
+            return 0
+        desc = ("matching '%s' " % q if q else "") + ("in %s " % team_name if fleet else "") + ("(%s) " % status if status and not_seen is None else "") + \
+            ", ".join(what)
+        self.show_hosts(body, int(limit), desc.strip())
         return 0
+
+    def find_policy(self, name, fleet_id):
+        """A policy by name or part of it: the fleet's own and inherited ones (--fleet, else default_fleet), else global."""
+        if fleet_id is None and self.cfg.default_fleet:
+            try:
+                fleet_id, _ = self.fleet.find_team(self.cfg.default_fleet)
+            except FleetError as e:
+                self.fail(e)
+        try:
+            ps = self.fleet.fleet_policies(fleet_id, label="Finding policy %s" % name) if fleet_id else \
+                (self.fleet.get(E.policies(None, self.fleet.server_major()), "Reading policies", label="Finding policy %s" % name) or {}).get("policies") or []
+        except FleetError as e:
+            self.fail(e)
+        exact = [p for p in ps if (p.get("name") or "").lower() == name.lower()]
+        hits = exact or [p for p in ps if name.lower() in (p.get("name") or "").lower()]
+        if len(hits) == 1:
+            return hits[0]
+        if not hits:
+            self.ui.die("No policy matches '%s'." % name, "Use part of its name as Fleet shows it.")
+        self.ui.die("'%s' matches %d policies:" % (name, len(hits)), *[p.get("name", "?") for p in hits[:8]])
 
     def show_hosts(self, body, limit, what):
         hosts = body.get("hosts") or []
@@ -185,7 +222,7 @@ class HostCommands:
             if fleet_set:
                 self.ui.usage_die("Give --host or --fleet, not both.", "A host's scripts come from its own fleet.")
             h = self.resolve(host)
-            body = self.get("/api/v1/fleet/hosts/%s/scripts?per_page=500" % h["id"], "Listing scripts for %s" % h["name"],
+            body = self.get(E.host_scripts(h["id"]), "Listing scripts for %s" % h["name"],
                             label="Loading scripts for %s" % h["name"])
             if js:
                 self.out(json.dumps(body))
@@ -199,7 +236,7 @@ class HostCommands:
             tid, tname = self.fleet.find_team(fleet)
         except FleetError as e:
             self.fail(e)
-        body = self.get("/api/v1/fleet/scripts?fleet_id=%s&per_page=500" % tid, "Listing scripts", label="Loading scripts in %s" % tname)
+        body = self.get(E.scripts(tid), "Listing scripts", label="Loading scripts in %s" % tname)
         if js:
             self.out(json.dumps(body))
             return 0
@@ -221,7 +258,7 @@ class HostCommands:
                 name = a if not name else name + " " + a
         if name:
             return self.label_hosts(name, js)
-        body = self.get("/api/v1/fleet/labels", "Listing labels", label="Loading labels")
+        body = self.get(E.LABELS, "Listing labels", label="Loading labels")
         if js:
             self.out(json.dumps(body))
             return 0
@@ -229,7 +266,7 @@ class HostCommands:
         return 0
 
     def label_hosts(self, name, js):
-        body = self.get("/api/v1/fleet/labels", "Listing labels", label="Finding label %s" % name)
+        body = self.get(E.LABELS, "Listing labels", label="Finding label %s" % name)
         labels = body.get("labels") or []
         want = name.lower()
         pick = [l for l in labels if (l.get("name") or "").lower() == want] or [l for l in labels if want in (l.get("name") or "").lower()]
@@ -238,7 +275,7 @@ class HostCommands:
         if len(pick) > 1:
             self.ui.die("'%s' matches several labels: %s" % (name, ", ".join(sorted(l.get("name", "?") for l in pick))), "Use the full name in quotes.")
         lid, lname = pick[0]["id"], pick[0]["name"]
-        body = self.get("/api/v1/fleet/labels/%s/hosts?per_page=500&device_mapping=true" % lid, "Listing hosts in %s" % lname,
+        body = self.get(E.label_hosts(lid), "Listing hosts in %s" % lname,
                         label="Loading hosts in %s" % lname)
         if js:
             self.out(json.dumps(body))
@@ -246,3 +283,17 @@ class HostCommands:
         self.ui.header("Hosts in %s" % lname)
         self.show_hosts(body, 500, "in %s" % lname)
         return 0
+
+
+def _duration(text):
+    """'7d' -> seconds; None when it isn't a duration."""
+    import re
+    m = re.match(r"^(\d+)\s*([dhm])$", text.strip().lower())
+    if not m:
+        return None
+    return int(m.group(1)) * {"d": 86400, "h": 3600, "m": 60}[m.group(2)]
+
+
+def _seen_before(h, cutoff):
+    t = render.parse_ts(h.get("seen_time") or "")
+    return t is None or t.timestamp() < cutoff

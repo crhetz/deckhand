@@ -29,7 +29,8 @@ from pathlib import Path
 
 import yaml
 
-from .api import Fleet, FleetError, fleet_id_of, fleet_name_of, host_name, os_text, quote, renamed
+from . import endpoints as E
+from .api import Fleet, FleetError, fleet_id_of, fleet_name_of, host_name, os_text, renamed
 
 TIERS = ["help-desk", "it-support", "engineer"]
 TIER_NAMES = {"help-desk": "Help Desk", "it-support": "IT Support", "engineer": "IT Support Engineer"}
@@ -196,10 +197,9 @@ def search(fleet: Fleet, sup, q):
     q = (q or "").strip()
     if len(q) < 2:
         return []
-    path = "/api/v1/fleet/hosts?per_page=12&device_mapping=true&query="
-    hosts = (fleet.get(path + quote(q), "Searching hosts") or {}).get("hosts") or []
+    hosts = (fleet.get(E.hosts(12, query=q), "Searching hosts") or {}).get("hosts") or []
     if not hosts and "@" not in q and sup.get("email_domain") and re.match(r"^[A-Za-z0-9._-]+$", q):
-        hosts = (fleet.get(path + quote(q + "@" + sup["email_domain"]), "Searching hosts") or {}).get("hosts") or []
+        hosts = (fleet.get(E.hosts(12, query=q + "@" + sup["email_domain"]), "Searching hosts") or {}).get("hosts") or []
     return [{"id": h["id"], "name": host_name(h), "serial": h.get("hardware_serial") or "", "user": user_email(h),
              "online": h.get("status") == "online", "status": h.get("status") or "", "team": fleet_name_of(h),
              "platform": h.get("platform") or ""} for h in hosts]
@@ -333,10 +333,10 @@ def glance(sup, h, mapping, tier, now=None) -> dict:
 
 
 def load_host(fleet: Fleet, host_id):
-    h = (fleet.get("/api/v1/fleet/hosts/%d" % host_id, "Loading the host") or {}).get("host") or {}
+    h = (fleet.get(E.host(host_id), "Loading the host") or {}).get("host") or {}
     if not h.get("id"):
         raise FleetError("Fleet's answer for host %s was not what deckhand expected." % host_id)
-    st, body = fleet.call("GET", "/api/v1/fleet/hosts/%d/device_mapping" % host_id)
+    st, body = fleet.call("GET", E.host_device_mapping(host_id))
     mapping = (body or {}).get("device_mapping") or [] if 200 <= st < 300 and isinstance(body, dict) else []
     return h, mapping
 
@@ -432,7 +432,7 @@ class Jobs:
 
     # --- kinds -------------------------------------------------------------------
     def _do_refetch(self, j, a, h):
-        self.fleet.post("/api/v1/fleet/hosts/%d/refetch" % h["id"], "Asking %s to refetch" % host_name(h), timeout=30)
+        self.fleet.post(E.host_refetch(h["id"]), "Asking %s to refetch" % host_name(h), timeout=30)
         msg = "Asked the PC for fresh details. They usually arrive within a minute." if h.get("status") == "online" else \
               "The PC is %s. It sends fresh details when it is back online." % (h.get("status") or "offline")
         self._set(j, lines=[["ok", msg]], via="Refetch")
@@ -441,7 +441,7 @@ class Jobs:
         self._step(j, "Running %s (Fleet waits up to 5 minutes)" % a["target"])
         body = {"host_id": h["id"], "script_name": a["target"], "fleet_id": fleet_id_of(h)}
         try:
-            r = self.fleet.request("POST", "/api/v1/fleet/scripts/run/sync", "Running %s" % a["target"], body=body, timeout=330) or {}
+            r = self.fleet.request("POST", E.SCRIPT_RUN_SYNC, "Running %s" % a["target"], body=body, timeout=330) or {}
         except FleetError as e:
             if e.status == 404:
                 raise FleetError("%s is not in %s's script library." % (a["target"], fleet_name_of(h)),
@@ -457,7 +457,7 @@ class Jobs:
         key = (name, team_id)
         if key not in self._queries:
             found = None
-            for path in (["/api/v1/fleet/reports?per_page=1000&fleet_id=%d" % team_id] if team_id else []) + ["/api/v1/fleet/reports?per_page=1000"]:
+            for path in ([E.reports(team_id)] if team_id else []) + [E.reports()]:
                 qs = renamed(self.fleet.get(path, "Listing reports"), "reports", "queries", [])
                 hit = [q for q in qs if q.get("name") == name]
                 if hit:
@@ -472,7 +472,7 @@ class Jobs:
     def _do_report(self, j, a, h):
         qid = self._query_id(a["target"], fleet_id_of(h))
         self._step(j, "Asking the PC (live report)")
-        r = self.fleet.post("/api/v1/fleet/reports/%d/run" % qid, "Running %s" % a["target"], body={"host_ids": [h["id"]]}, timeout=90) or {}
+        r = self.fleet.post(E.report_run(qid), "Running %s" % a["target"], body={"host_ids": [h["id"]]}, timeout=90) or {}
         res = (r.get("results") or [{}])[0] if r.get("results") else {}
         if res.get("error"):
             self._set(j, state="failed", via="Report: " + a["target"], lines=[["bad", "The PC answered with an error: %s" % res["error"]]])
@@ -486,7 +486,7 @@ class Jobs:
         self._set(j, raw=raw, via="Report: " + a["target"], lines=summarize_rows(rows))
 
     def _title(self, h, name):
-        path = "/api/v1/fleet/hosts/%d/software?available_for_install=true&per_page=500" % h["id"]
+        path = E.host_software(h["id"])
         titles = (self.fleet.get(path, "Listing software for %s" % host_name(h)) or {}).get("software") or []
         want = name.lower()
         names = lambda t: {(t.get("display_name") or "").lower(), (t.get("name") or "").lower()} - {""}
@@ -517,14 +517,14 @@ class Jobs:
         tid, name = t["id"], t.get("display_name") or t.get("name") or a["target"]
         if a["do"] == "reinstall" and t.get("status") == "installed":
             self._step(j, "Removing %s" % name)
-            self.fleet.post("/api/v1/fleet/hosts/%d/software/%d/uninstall" % (h["id"], tid), "Removing %s" % name)
+            self.fleet.post(E.host_software_uninstall(h["id"], tid), "Removing %s" % name)
             ok, st = self._wait(j, path, tid, {None, "failed_uninstall"}, "Checking the removal")
             if not ok:
                 raise FleetError("Removing %s did not finish in %d minutes. Nothing was reinstalled." % (name, self.max_s // 60))
             if st == "failed_uninstall":
                 raise FleetError("Removing %s failed. Nothing was reinstalled." % name, ["See the host's activity in Fleet for the uninstall output."])
         self._step(j, "Installing %s" % name)
-        self.fleet.post("/api/v1/fleet/hosts/%d/software/%d/install" % (h["id"], tid), "Installing %s" % name)
+        self.fleet.post(E.host_software_install(h["id"], tid), "Installing %s" % name)
         _, st = self._wait(j, path, tid, {"installed", "failed_install"}, "Checking the install")
         if st == "installed":
             self._set(j, via="Package: " + name, lines=[["ok", "%s installed" % name], ["info", "Refresh in a minute to see the area update."]])

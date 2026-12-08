@@ -1,6 +1,7 @@
 """What every command shares: output, option parsing, finding a host, logs."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -30,6 +31,50 @@ class Base:
             self.ui.usage_die("%s needs a value." % flag, "Run: deckhand %s --help" % self.cmd)
         return args[i + 1]
 
+    def parse(self, args, max_pos=None):
+        """Options from the command's entry in registry.py: switches -> True, valued options -> their value.
+        Returns (opts, positionals). Unknown options and missing values stop with a usage message."""
+        from .registry import BY_NAME
+        spec = BY_NAME[self.cmd]
+        by_flag = {o.flag: o for o in spec.opts}
+        by_flag.update({o.short: o for o in spec.opts if o.short})
+        opts, pos, i = {}, [], 0
+        while i < len(args):
+            a = args[i]
+            if a == "--":
+                pos.extend(args[i + 1:])
+                break
+            o = by_flag.get(a)
+            if o is None and a.startswith("-") and len(a) > 1 and not a[1:].replace(".", "").isdigit():
+                self.bad_option(a)
+            if o is None:
+                pos.append(a)
+            elif o.value:
+                opts[o.flag] = self.need_val(a, args, i)
+                if o.value == "number" and not opts[o.flag].isdigit():
+                    self.ui.usage_die("%s takes a number." % o.flag, "Run: deckhand %s --help" % self.cmd)
+                if o.value == "choice" and opts[o.flag] not in o.choices:
+                    self.ui.usage_die("%s is one of: %s." % (o.flag, ", ".join(o.choices)), "Run: deckhand %s --help" % self.cmd)
+                i += 1
+            else:
+                opts[o.flag] = True
+            i += 1
+        if max_pos is not None and len(pos) > max_pos:
+            self.ui.usage_die("Too many arguments: %s" % " ".join(pos[max_pos:]), "Run: deckhand %s --help" % self.cmd)
+        return opts, pos
+
+    def emit(self, headers, rows, opts, footer="", flex=None, raw=None):
+        """One table out: --json (raw, or the rows as objects), --csv, or render.table."""
+        if opts.get("--json"):
+            self.out(json.dumps(raw if raw is not None else [dict(zip(headers, r)) for r in rows]))
+        elif opts.get("--csv"):
+            import csv
+            w = csv.writer(sys.stdout, lineterminator="\n")
+            w.writerow(headers)
+            w.writerows([["" if c is None else c for c in r] for r in rows])
+        else:
+            render.table(headers, rows, flex=flex, footer=footer)
+
     def bad_option(self, a):
         self.ui.usage_die("Unknown option %s" % a, "Run: deckhand %s --help" % self.cmd)
 
@@ -52,14 +97,8 @@ class Base:
             self.fail(e)
         if many:
             self.ui.error("'%s' is not an exact name or serial, and %d hosts match it:" % (ident, len(many)))
-            saved = sys.stdout
-            sys.stdout = sys.stderr
-            try:
-                render.COLOR = self.ui.color_err
+            with render.to_stream(sys.stderr, self.ui.color_err):
                 render.cmd_hosts_table({"hosts": many})
-            finally:
-                sys.stdout = saved
-                render.COLOR = self.ui.color_out
             self.ui.hint("Use the full NAME or SERIAL from the list.")
             raise Abort(1)
         if not h.get("id"):

@@ -6,7 +6,6 @@ off. Tables become plain tab-separated rows when stdout is not a terminal, so th
 cleanly into grep/cut/findstr.
 """
 import datetime as dt
-import json
 import os
 import re
 import sys
@@ -31,6 +30,25 @@ def setup(color, utf8, fleet_url):
 
 setup(False, True, FLEET_URL)
 
+
+class to_stream:
+    """Render into another stream for a moment (e.g. a host list on stderr), with that stream's color setting:
+        with render.to_stream(sys.stderr, ui.color_err): render.cmd_hosts_table(...)"""
+
+    def __init__(self, stream, color):
+        self.stream, self.color = stream, color
+
+    def __enter__(self):
+        global COLOR
+        self.saved = sys.stdout, COLOR
+        sys.stdout, COLOR = self.stream, self.color
+        return self
+
+    def __exit__(self, *exc):
+        global COLOR
+        sys.stdout, COLOR = self.saved
+        return False
+
 def sgr(code, text):
     return "\033[%sm%s\033[0m" % (code, text) if COLOR and text else text
 
@@ -41,9 +59,6 @@ def red(t): return sgr("31", t)
 def green(t): return sgr("32", t)
 def yellow(t): return sgr("33", t)
 def cyan(t): return sgr("36", t)
-
-
-
 
 
 def v(x, default="-"):
@@ -162,15 +177,6 @@ def table(headers, rows, flex=None, footer=""):
 
 
 # ---------------------------------------------------------------- commands
-def cmd_errors(d):
-    parts = []
-    for e in d.get("errors") or []:
-        r = e.get("reason") or ""
-        n = e.get("name") or ""
-        parts.append(r if n in ("", "base") else "%s: %s" % (n, r))
-    if not parts and d.get("message"):
-        parts.append(d["message"])
-    print("; ".join(p for p in parts if p))
 
 
 def team_name(h):
@@ -186,19 +192,6 @@ def team_id(h):
 
 def host_name(h):
     return h.get("display_name") or h.get("computer_name") or h.get("hostname") or "?"
-
-
-def cmd_host_brief(d):
-    h = d.get("host") or {}
-    if not h.get("id"):
-        sys.exit(1)
-    fields = [h["id"], host_name(h), team_id(h), team_name(h), h.get("status"), h.get("platform")]
-    print("\t".join(v(f).replace("\t", " ") for f in fields))
-
-
-def cmd_host_ids(d):
-    for h in d.get("hosts") or []:
-        print("%s\t%s" % (h.get("id"), host_name(h)))
 
 
 def user_of(h):
@@ -226,11 +219,6 @@ def cmd_hosts_table(d):
         rows.append([host_name(h), h.get("hardware_serial"), os_of(h), team_name(h),
                      h.get("status"), ago(h.get("seen_time")), user_of(h)])
     table(["Name", "Serial", "OS", "Fleet", "Status", "Last seen", "User"], rows, flex=2)
-
-
-def cmd_host_names(d):
-    for h in d.get("hosts") or []:
-        print(host_name(h))
 
 
 def gb(x):
@@ -310,20 +298,6 @@ def cmd_host_card(d, argv):
     print("\n".join(out))
 
 
-def cmd_team_find(d, argv):
-    want = argv[0].lower()
-    teams = d.get("fleets") or d.get("teams") or []
-    exact = [t for t in teams if (t.get("name") or "").lower() == want]
-    part = [t for t in teams if want in (t.get("name") or "").lower()]
-    pick = exact or part
-    if len(pick) == 1:
-        print("%s\t%s" % (pick[0]["id"], pick[0]["name"]))
-    elif not pick:
-        print("ERR:Fleets: " + ", ".join(t.get("name", "?") for t in teams))
-    else:
-        print("ERR:It matches " + ", ".join(t.get("name", "?") for t in pick) + ". Be more specific.")
-
-
 def cmd_labels_table(d, argv):
     show_all = "--all" in argv
     labels = d.get("labels") or []
@@ -334,20 +308,6 @@ def cmd_labels_table(d, argv):
         kind = l.get("label_type") if l.get("label_type") == "builtin" else (l.get("label_membership_type") or "dynamic")
         rows.append([l.get("name"), kind, l.get("host_count"), l.get("id"), (l.get("description") or "").replace("\n", " ")])
     table(["Label", "Type", "Hosts", "ID", "Description"], rows, flex=4)
-
-
-def cmd_label_find(d, argv):
-    want = argv[0].lower()
-    labels = d.get("labels") or []
-    exact = [l for l in labels if (l.get("name") or "").lower() == want]
-    part = [l for l in labels if want in (l.get("name") or "").lower()]
-    pick = exact or part
-    if len(pick) == 1:
-        print("%s\t%s" % (pick[0]["id"], pick[0]["name"]))
-    elif not pick:
-        print("ERR:none")
-    else:
-        print("ERR:" + ", ".join(sorted(l.get("name", "?") for l in pick)))
 
 
 def cmd_scripts_table(d):
@@ -368,44 +328,6 @@ def cmd_host_scripts_table(d):
           footer="%d script%s" % (len(rows), "" if len(rows) == 1 else "s"))
 
 
-def cmd_run_body(argv):
-    host_id, mode, val = int(argv[0]), argv[1], argv[2]
-    body = {"host_id": host_id}
-    if mode == "file":
-        with open(val, encoding="utf-8-sig") as f:
-            body["script_contents"] = f.read()
-    else:
-        body["script_name"] = val
-        body["fleet_id"] = int(argv[3])
-    print(json.dumps(body))
-
-
-def cmd_run_result(d):
-    """Line 1: status summary for bash (tab-separated); then the script output."""
-    r = d
-    output = r.get("output")
-    code = r.get("exit_code")
-    timeout = bool(r.get("host_timeout"))
-    msg = r.get("message") or ""
-    # First line: machine-readable summary for the bash side.
-    print("%s\t%s\t%s\t%s\t%s" % ("timeout" if timeout else "done", "-" if code is None else code,
-                                  r.get("execution_id") or "-", len(output or ""), (msg or "-").replace("\n", " ").replace("\t", " ")))
-    sys.stdout.write(output or "")
-
-
-def cmd_me(d):
-    u = d.get("user") or {}
-    role = u.get("global_role")
-    if not role:
-        teams = u.get("fleets") or u.get("teams") or []
-        role = ", ".join("%s on %s" % (t.get("role"), t.get("name")) for t in teams) or "no role"
-    print("%s\t%s" % (u.get("name") or u.get("email") or "?", role))
-
-
-def cmd_version(d):
-    print(d.get("version") or "?")
-
-
 # ---------------------------------------------------------------- host software (install)
 def _sw_name(t):
     return t.get("display_name") or t.get("name") or "?"
@@ -413,24 +335,6 @@ def _sw_name(t):
 
 def _sw_pkg(t):
     return t.get("software_package") or t.get("app_store_app") or {}
-
-
-def cmd_hostsw_find(d, argv):
-    want = argv[0].strip().lower()
-    titles = d.get("software") or []
-    names = lambda t: {(t.get("display_name") or "").lower(), (t.get("name") or "").lower(), (_sw_pkg(t).get("name") or "").lower()} - {""}
-    exact = [t for t in titles if want in names(t)]
-    part = [t for t in titles if any(want in n for n in names(t))]
-    pick = exact or part
-    if len(pick) == 1:
-        t = pick[0]
-        p = _sw_pkg(t)
-        print("\t".join(v(x).replace("\t", " ") for x in (t.get("id"), _sw_name(t), p.get("version"), t.get("status") or "-",
-                                                       p.get("name") or p.get("app_store_id"), "app" if t.get("app_store_app") else "package")))
-    elif not pick:
-        print("ERR:none")
-    else:
-        print("ERR:" + ", ".join(sorted(_sw_name(t) for t in pick)))
 
 
 def cmd_hostsw_table(d):
@@ -444,36 +348,6 @@ def cmd_hostsw_table(d):
         rows.append([_sw_name(t), p.get("version"), st, "yes" if p.get("self_service") else "-", t.get("id")])
     table(["Software", "Version", "Status", "Self-service", "ID"], rows, flex=0,
           footer="%d available to install on this host" % len(rows))
-
-
-def cmd_hostsw_status(d, argv):
-    """Status of one title on the host: 'status<TAB>install_uuid'."""
-    tid = int(argv[0])
-    for t in d.get("software") or []:
-        if t.get("id") == tid:
-            last = (_sw_pkg(t).get("last_install") or {})
-            print("%s\t%s" % (t.get("status") or "-", last.get("install_uuid") or "-"))
-            return
-    print("-\t-")
-
-
-def cmd_install_result(d):
-    r = d.get("results") or {}
-    print("%s\t%s" % (r.get("status") or "-", (r.get("software_package") or "-").replace("\t", " ")))
-    parts = []
-    for label, key in (("Pre-install check", "pre_install_query_output"), ("Install script", "output"),
-                       ("Post-install script", "post_install_script_output")):
-        out = (r.get(key) or "").rstrip()
-        if out:
-            parts.append("# " + label + "\n" + out)
-    sys.stdout.write("\n\n".join(parts))
-
-
-def cmd_refetch_state(d):
-    h = d.get("host") or {}
-    print("%s\t%s\t%s" % ("yes" if h.get("refetch_requested") else "no", h.get("detail_updated_at") or "-",
-                          ago(h.get("detail_updated_at"))))
-
 
 
 # ---------------------------------------------------------------- diag output format

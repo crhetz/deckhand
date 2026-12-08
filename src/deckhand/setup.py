@@ -23,6 +23,7 @@ import urllib.request
 from pathlib import Path
 
 from . import browser, config, secrets
+from . import endpoints as E
 from .api import Fleet, FleetError
 
 ASKED = {"fleet_url", "default_fleet", "browser", "repo", "logo"}
@@ -48,7 +49,7 @@ def normalize_url(text: str) -> str:
 def probe(url: str, timeout=15):
     """Asks url whether it is a Fleet server, without a token. Returns (looks_like_fleet, detail)."""
     import ssl
-    req = urllib.request.Request(url + "/api/v1/fleet/version", headers={"Accept": "application/json"})
+    req = urllib.request.Request(url + E.VERSION, headers={"Accept": "application/json"})
     opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ssl.create_default_context()))
     try:
         with opener.open(req, timeout=timeout) as r:
@@ -79,7 +80,7 @@ class Setup:
             self.team = config.read_file(team_file)
             if not self.team:
                 raise config.ConfigError("%s has no settings in it (or is not there)." % team_file)
-            for k in ("logo", "repo", "fleetctl", "support_file"):  # "./x" in a team file = next to that file
+            for k in ("logo", "repo", "fleetctl", "support_file", "questions_file"):  # "./x" in a team file = next to that file
                 v = self.team.get(k, "")
                 if v.startswith("./") or v.startswith(".\\"):
                     self.team[k] = str(Path(team_file).resolve().parent / v[2:])
@@ -169,7 +170,7 @@ class Setup:
     def check_token(self, url, tok, quiet=True):
         test = Fleet(dataclasses.replace(self.cfg, fleet_url=url), self.u, token=tok)
         try:
-            me = (test.get("/api/v1/fleet/me", "Checking the token", label="Checking the token with Fleet") or {}).get("user") or {}
+            me = (test.get(E.ME, "Checking the token", label="Checking the token with Fleet") or {}).get("user") or {}
         except FleetError as e:
             self.u.error(str(e), *e.hints)
             if not quiet:
@@ -359,6 +360,8 @@ class Setup:
             out.append("Logo on the DEX dashboard")
         if t.get("support_file"):
             out.append("Support desk list (deckhand serve)")
+        if t.get("questions_file"):
+            out.append("Saved questions (deckhand ask)")
         return out
 
     # --- the whole thing -----------------------------------------------------------------------

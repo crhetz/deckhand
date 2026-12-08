@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import support
+from . import endpoints as E
 from .api import Fleet, FleetError, fleet_id_of
 
 PKG = Path(__file__).resolve().parent
@@ -38,7 +39,7 @@ class Desk:
 
     def whoami(self):
         if self.me is None:
-            self.me = self.fleet.get("/api/v1/fleet/me", "Checking your Fleet role") or {}
+            self.me = self.fleet.get(E.ME, "Checking your Fleet role") or {}
         return self.me
 
     def tier_for(self, h):

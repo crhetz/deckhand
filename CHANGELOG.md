@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.3.0 (2026-12-08)
+- New `deckhand ask <host> <question>`: asks a PC right now with a live query and shows the answer. Saved questions have plain names (uptime, os, disk, users, network, top-memory, stopped-services, reboot-pending, updates, bitlocker, local-admins, startup) and pick the right SQL for Windows or macOS; anything starting with SELECT is sent as is. `--label` asks every online PC in a label (at most 50), `--report` runs a saved Fleet report, `--list` shows the questions. Teams add their own in `questions_file` (new setting, also in team files).
+- New `deckhand software <app>`: versions in use and how many PCs run each; `--hosts` lists the PCs, `--missing` lists PCs on the app's platform without it, `--vulnerable` keeps only versions with known CVEs. Also `deckhand sw`.
+- New `deckhand csp <host> <path>`: reads one Windows MDM policy (CSP) value through osquery's mdm_bridge table, with the SyncML status. Get only, device paths only.
+- New `deckhand activity <host>`: scripts, installs, MDM commands and what's queued, newest first, in one list.
+- New `deckhand access [person|fleet]`: who has which Fleet role, globally and per fleet; `--api-only` for automation accounts.
+- `deckhand hosts` filters: `--failing` / `--passing <policy>`, `--mdm-pending`, `--mdm-off`, `--not-seen 7d`, `--low-disk <GB>`, and `--csv` for Excel.
+- New `deckhand drift`: compares Fleet with the gitops repo by name (labels, reports, policies, scripts, fleets) and shows only what differs: made in the UI (the next gitops run removes it) or in the repo but not in Fleet. Sections a repo file leaves out are named as not compared. Exit 1 when something drifted.
+- New `deckhand export <label|report|policy|script> <name>`: writes a staging folder with the item as a repo file under `lib/exported/`, and a ship step that adds its `- path:` line to default.yml or the fleet's file. Refuses when the file would land under a `paths:` glob (it would go live by itself) or when the target file doesn't manage that kind.
+- `deckhand doctor`: when Fleet doesn't answer, runs `fleetctl debug connection` (the fleetctl setting, one deckhand downloaded before, or one on PATH) to show whether DNS, TLS, a proxy or the server is the problem.
+- Inside: every Fleet API path lives in `endpoints.py`; `gitops.py` is now a package (`gitops/`); commands, options and their help listing come from one registry, and shell completions (zsh, bash, PowerShell) are generated from it instead of kept by hand; 14 unused helpers from the bash era are gone.
+
 ## 2.2.0 (2026-12-08)
 - Works with Fleet 5 as well as Fleet 4, so upgrading the Fleet server doesn't break deckhand. deckhand now uses the new names that Fleet 4 already accepts: `/fleets` instead of `/teams`, `fleet_id` instead of `team_id`, and `/reports` instead of `/queries`. It reads answers under either name.
 - Two things differ between the versions, so deckhand asks the server for its version once per run: finding a host by name or serial (`/hosts/<name>` on Fleet 5, `/hosts/identifier/<name>` on Fleet 4) and a fleet's policies for `deckhand dex` (`/policies?fleet_id=` on Fleet 5). If the server doesn't report a version, deckhand stops with an error instead of guessing.

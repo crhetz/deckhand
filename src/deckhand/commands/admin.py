@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from .. import __version__, browser, config, secrets
+from .. import endpoints as E
 from ..api import FleetError
 from ..ui import is_terminal
 from . import COMMANDS
@@ -59,6 +60,24 @@ class AdminCommands:
             self.ui.die(str(e))
 
     # ======================================================================== doctor
+    def _debug_connection(self):
+        """Fleet gave no answer: fleetctl debug connection says where it breaks (DNS, TLS, proxy, server)."""
+        from ..gitops.fleetctl import local_fleetctl
+        u = self.ui
+        exe = local_fleetctl(self.cfg)
+        if not exe:
+            u.check("skip", "fleetctl debug", "no fleetctl on this computer to dig deeper (deckhand preflight downloads one)")
+            return
+        u.dim("  Asking fleetctl why (%s debug connection)..." % exe.name)
+        try:
+            p = subprocess.run([str(exe), "debug", "connection", self.cfg.fleet_url], capture_output=True, text=True, timeout=90)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            u.check("warn", "fleetctl debug", "could not run %s: %s" % (exe, e))
+            return
+        for line in (p.stdout + p.stderr).strip().splitlines()[:30]:
+            u.dim("    " + line)
+        u.check("ok" if p.returncode == 0 else "warn", "fleetctl debug", "exit %d (details above)" % p.returncode)
+
     def c_doctor(self, args):
         u = self.ui
         fails = warns = 0
@@ -71,11 +90,11 @@ class AdminCommands:
             fails += 1
         elif tok:
             u.check("ok", "API token", "from %s" % src)
-            s, b = self.fleet.call("GET", "/api/v1/fleet/version", timeout=20, label="Checking Fleet")
+            s, b = self.fleet.call("GET", E.VERSION, timeout=20, label="Checking Fleet")
             if 200 <= s < 300:
                 ver = (b or {}).get("version") or "?"
                 u.check("ok", "Fleet reachable", "version %s (deckhand uses Fleet %s API paths)" % (ver, "5" if ver[:2].lstrip("v").startswith("5") else "4"))
-                s2, b2 = self.fleet.call("GET", "/api/v1/fleet/me", timeout=20, label="Checking your user")
+                s2, b2 = self.fleet.call("GET", E.ME, timeout=20, label="Checking your user")
                 if 200 <= s2 < 300:
                     usr = (b2 or {}).get("user") or {}
                     role = usr.get("global_role") or ", ".join("%s on %s" % (t.get("role"), t.get("name")) for t in usr.get("fleets") or usr.get("teams") or []) or "no role"
@@ -101,6 +120,8 @@ class AdminCommands:
                     from ..api import error_reason
                     u.check("fail", "Fleet access", "HTTP %03d %s" % (s, error_reason(b)))
                 fails += 1
+                if s == 0 or s >= 500:
+                    self._debug_connection()
         else:
             u.check("fail", "API token", "none: run deckhand login")
             fails += 1
@@ -193,17 +214,17 @@ class AdminCommands:
 
     # ======================================================================== completion / version
     def c_completion(self, args):
-        files = {"zsh": "_deckhand", "bash": "deckhand.bash", "powershell": "deckhand.ps1"}
-        if not args or args[0] not in files:
+        from ..shellcomplete import SHELLS, generate
+        if not args or args[0] not in SHELLS:
             self.ui.usage_die("Say which shell: zsh, bash or powershell.", "Run: deckhand completion --help")
-        sys.stdout.write((PKG / "completions" / files[args[0]]).read_text(encoding="utf-8"))
+        sys.stdout.write(generate(args[0]))
         return 0
 
     def c_version(self, args):
         self.out("deckhand %s%s" % (__version__, " (%s edition)" % self.cfg.team_name if self.cfg.team_name else ""))
         tok, _ = secrets.load_token()
         if tok:
-            s, b = self.fleet.call("GET", "/api/v1/fleet/version", timeout=15, label="Asking Fleet")
+            s, b = self.fleet.call("GET", E.VERSION, timeout=15, label="Asking Fleet")
             if 200 <= s < 300:
                 self.out("Fleet     %s  %s(%s)%s" % ((b or {}).get("version") or "?", self.ui.D, self.cfg.fleet_url, self.ui.R))
         return 0

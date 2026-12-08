@@ -8,6 +8,7 @@ from __future__ import annotations
 import sys
 
 from . import __version__, config, secrets
+from .commands.registry import COMMANDS_SPEC, GROUPS
 
 
 class _H:
@@ -50,36 +51,13 @@ def _help(h):
     h.title("deckhand %s%s  %s%s admin tools for Fleet (%s)%s" % (__version__, ed, D, sep, h.cfg.fleet_url or "no Fleet URL yet: deckhand login", R))
     h.sec("Usage")
     h.line("deckhand <command> [options]")
-    h.sec("Hosts")
-    h.cmd("host <name|serial>", "One host at a glance: status, OS, user, policies, labels")
-    h.cmd("hosts [search]", "Find hosts by name, serial, user or IP")
-    h.cmd("open [name|serial]", "Open a host (or Fleet) in your browser")
-    h.cmd("refetch <host>", "Ask a host to send Fleet fresh data now")
-    h.cmd("dex [--fleet <name>]", "Device experience dashboard with live data, in your browser")
-    h.cmd("tui", "Full-screen host browser (keys, tabs, Ctrl+P)")
-    h.cmd("serve", "Support desk: look up a person or PC, curated checks and fixes")
-    h.sec("Scripts on PCs")
-    h.cmd("run <host> <file.ps1>", "Run a script file on one host (asks first)")
-    h.cmd("run <host> --saved <name>", "Run a script from the host's fleet script library")
-    h.cmd("install <host> <package>", "Install a Fleet package on one host (asks first)")
-    h.cmd("diag <host> [name]", "Run a diagnostic from %s (asks first)" % _short(h.cfg.diag_dir))
-    h.cmd("scripts [--fleet <name>]", "List a fleet's script library (default %s)" % (h.cfg.default_fleet or "none set"))
-    h.cmd("scripts --host <host>", "Scripts a host can run, with each one's last run")
-    h.sec("Labels")
-    h.cmd("labels [name]", "List labels, or the hosts in one label")
-    h.sec("gitops repo")
-    h.cmd("ship [name]", "Pick a staging folder: apply, pre-flight, review, [y/N], draft PR")
-    h.cmd("push \"<title>\"", "Draft PR from the changes already in your clone")
-    h.cmd("preflight [--all-ps]", "Pre-flight checks only (YAML, lint, dry-run)")
-    h.cmd("check", "Same checks as the PR's GitHub Action (layout, builds, tests, lint)")
-    h.cmd("sync", "Put the clone on a fresh main, prune merged branches")
-    h.cmd("upload <installer>", "Upload a custom package; prints its hash_sha256")
-    h.sec("Setup")
-    h.cmd("login", "Step-by-step setup: Fleet URL, API token, then what's missing")
-    h.cmd("doctor", "Check token, Fleet access and local tools")
-    h.cmd("tidy [--apply]", "Keep %s in shape: shipped staging" % _short(str(_root(h))) + ", old logs, merged branches")
-    h.cmd("completion zsh|bash|powershell", "Print the shell completion script")
-    h.cmd("version", "Show versions")
+    fill = {"diag_dir": _short(h.cfg.diag_dir), "default_fleet": h.cfg.default_fleet or "none set", "root": _short(str(_root(h)))}
+    for group in GROUPS:
+        h.sec(group)
+        for c in COMMANDS_SPEC:
+            if c.group == group:
+                for usage, summary in c.listing:
+                    h.cmd(usage, summary.format(**fill))
     h.sec("Global options")
     h.cmd("-q, --quiet", "Only results and errors")
     h.cmd("-v, --verbose", "Show each Fleet API call (never the token)")
@@ -90,6 +68,8 @@ def _help(h):
     h.ex("deckhand hosts latitude --fleet pilot --status offline")
     h.ex("deckhand diag PC-0001 setup")
     h.ex("deckhand labels test-devices")
+    h.ex("deckhand ask PC-0001 network")
+    h.ex("deckhand software chrome --missing")
     h.w("\n%sToken: %s or $FLEET_API_TOKEN. Settings: %s. Logs: %s%s" % (
         D, secrets.store_name(), config.config_path(), h.cfg.log_dir, R))
 
@@ -122,17 +102,141 @@ def _host(h):
 def _hosts(h):
     h.title("deckhand hosts [search] [options]")
     h.line("Find hosts. The search matches hostname, serial, user email and IP, like the")
-    h.line("search box in Fleet. Piped output is tab-separated with no header.")
+    h.line("search box in Fleet. Filters combine. Piped output is tab-separated with no header.")
     h.sec("Options")
     h.cmd("--fleet <name>", "Only one fleet (by name, or unassigned)")
     h.cmd("--status <online|offline>", "Only online or offline hosts")
     h.cmd("--label <name>", "Only hosts in a label (same as: labels <name>)")
+    h.cmd("--failing <policy>", "Hosts failing a policy (name or a unique part of it)")
+    h.cmd("--passing <policy>", "Hosts passing a policy")
+    h.cmd("--mdm-pending", "MDM enrollment pending")
+    h.cmd("--mdm-off", "MDM not turned on")
+    h.cmd("--not-seen <7d|12h>", "Offline for at least this long")
+    h.cmd("--low-disk <GB>", "Less than this much free disk (Fleet Premium)")
     h.cmd("--limit <n>", "Show up to n hosts (default 50)")
+    h.cmd("--csv", "CSV with a header (for Excel)")
     h.cmd("--json", "Print Fleet's raw JSON")
+    h.line("")
+    h.line("A policy is looked up in --fleet, else your default fleet, else the global ones.")
     h.sec("Examples")
     h.ex("deckhand hosts PC-00")
     h.ex("deckhand hosts --fleet pilot --status offline")
+    h.ex("deckhand hosts --failing \"disk encryption\" --csv > failing.csv")
+    h.ex("deckhand hosts --not-seen 14d")
     h.ex("deckhand hosts | cut -f1        # just the names")
+
+
+def _activity(h):
+    h.title("deckhand activity <host> [--limit n] [--json]")
+    h.line("What happened on one PC, newest first: scripts run, software installed or")
+    h.line("removed, MDM commands and their results, plus what is queued to run next.")
+    h.line("Read-only. MDM commands show only when the PC is enrolled in MDM.")
+    h.sec("Options")
+    h.cmd("--limit <n>", "Show up to n past items (default 25)")
+    h.cmd("--json", "Print the combined list as JSON")
+    h.sec("Examples")
+    h.ex("deckhand activity PC-0001")
+
+
+def _ask(h):
+    h.title("deckhand ask <host> <question|SQL>")
+    h.title("deckhand ask --label <label> <question|SQL>")
+    h.title("deckhand ask <host> --report \"<report name>\"")
+    h.line("Asks a PC a question right now (a live query, read-only) and shows the answer.")
+    h.line("Saved questions have plain names and pick the right SQL for Windows or macOS;")
+    h.line("anything starting with SELECT or WITH is sent as is. Needs Observer or higher.")
+    h.line("Add your own questions in %s (setting questions_file)." % _short(h.cfg.questions_file))
+    h.line("With --label, every online PC in the label is asked (at most 50); offline PCs")
+    h.line("are counted, not waited for. --report runs a saved Fleet report instead.")
+    h.sec("Options")
+    h.cmd("-l, --list", "List the saved questions")
+    h.cmd("--label <name>", "Ask every online PC in a label")
+    h.cmd("--report <name>", "Run a saved Fleet report (one request for all PCs)")
+    h.cmd("--csv", "CSV with a header")
+    h.cmd("--json", "Print the rows as JSON")
+    h.sec("Examples")
+    h.ex("deckhand ask --list")
+    h.ex("deckhand ask PC-0001 disk")
+    h.ex("deckhand ask --label Pilot reboot-pending")
+    h.ex("deckhand ask PC-0001 \"SELECT name, version FROM programs WHERE name LIKE '%Teams%'\"")
+    h.line("")
+    h.line("Exit code 4 when the PC (or every PC in the label) is offline.")
+
+
+def _software(h):
+    h.title("deckhand software <app> [options]")
+    h.line("Which versions of an app are out there and on how many PCs. A partial name")
+    h.line("works when only one app matches; otherwise deckhand lists the matches.")
+    h.sec("Options")
+    h.cmd("--fleet <name>", "Only one fleet")
+    h.cmd("--hosts", "List the PCs on each version")
+    h.cmd("--missing", "PCs (on the app's platform) that don't have it")
+    h.cmd("--vulnerable", "Only versions with known vulnerabilities")
+    h.cmd("--csv", "CSV with a header")
+    h.cmd("--json", "Print the rows as JSON")
+    h.sec("Examples")
+    h.ex("deckhand software chrome")
+    h.ex("deckhand software \"Zoom Workplace\" --hosts --fleet pilot")
+    h.ex("deckhand sw teams --missing --csv > no-teams.csv")
+
+
+def _csp(h):
+    h.title("deckhand csp <host> <CSP path>")
+    h.line("Reads one Windows MDM policy value (a CSP Get) on a PC through osquery's")
+    h.line("mdm_bridge table. Read-only: it never sets anything. Device paths only.")
+    h.line("Shows the value and the SyncML status (200 = ok, 404 = not set).")
+    h.sec("Options")
+    h.cmd("--json", "Print the value and status as JSON")
+    h.sec("Examples")
+    h.ex("deckhand csp PC-0001 ./Device/Vendor/MSFT/Policy/Result/Update/AllowAutoUpdate")
+    h.ex("deckhand csp PC-0001 ./Device/Vendor/MSFT/BitLocker/Status/DeviceEncryptionStatus")
+
+
+def _access(h):
+    h.title("deckhand access [person|fleet] [--api-only] [--csv|--json]")
+    h.line("Who has which Fleet role, globally and per fleet. Give part of a name or")
+    h.line("email for one person, or a fleet name for everyone with access to it.")
+    h.line("Read-only. Listing users needs the Admin role (Fleet's rule).")
+    h.sec("Options")
+    h.cmd("--api-only", "Only API-only users (automation accounts)")
+    h.cmd("--csv", "CSV with a header")
+    h.cmd("--json", "Print the rows as JSON")
+    h.sec("Examples")
+    h.ex("deckhand access")
+    h.ex("deckhand access pilot")
+    h.ex("deckhand access --api-only")
+
+
+def _drift(h):
+    h.title("deckhand drift [--fleet <name> | --global] [--json]")
+    h.line("Compares what Fleet has with what the gitops repo says, by name: labels,")
+    h.line("reports, policies and scripts. Shows only the differences: things made in the")
+    h.line("Fleet UI (a gitops run would remove them) and things in the repo that Fleet")
+    h.line("doesn't have yet (not applied). Read-only. Repo: %s" % _short(h.cfg.repo))
+    h.sec("Options")
+    h.cmd("--fleet <name>", "Only one fleet's file in fleets/")
+    h.cmd("--global", "Only default.yml (labels, global reports and policies)")
+    h.cmd("--json", "Print the differences as JSON")
+    h.sec("Examples")
+    h.ex("deckhand drift")
+    h.ex("deckhand drift --fleet pilot")
+    h.line("")
+    h.line("Exit code 0 when nothing drifted, 1 when something did.")
+
+
+def _export(h):
+    h.title("deckhand export <label|report|policy|script> <name> [--fleet <name>] [--as <folder>]")
+    h.line("Turns something made in the Fleet UI into a staging folder, so it can go")
+    h.line("into the gitops repo with deckhand ship before a gitops run removes it.")
+    h.line("Writes %s/staging/<folder>/ with the file and a README that" % _short(str(_root(h))))
+    h.line("says which line to add to which YAML file. Changes nothing in Fleet or the repo.")
+    h.sec("Options")
+    h.cmd("--fleet <name>", "Where to look for a report, policy or script (default %s)" % (h.cfg.default_fleet or "global"))
+    h.cmd("--as <folder>", "Staging folder name (default export-<what>-<name>)")
+    h.sec("Examples")
+    h.ex("deckhand drift                       # find what was made in the UI")
+    h.ex("deckhand export label \"Finance laptops\"")
+    h.ex("deckhand export script Repair-Teams.ps1 --fleet pilot")
 
 
 def _open(h):
@@ -390,6 +494,8 @@ def _doctor(h):
     h.line("Checks everything deckhand and the ship tools need, and says how to fix what's")
     h.line("missing: Fleet URL, token, access and role, default fleet, settings, browser, python,")
     h.line("git clone, pwsh, gh, fleetctl. Changes nothing.")
+    h.line("When Fleet doesn't answer, it runs fleetctl debug connection to say why")
+    h.line("(DNS, TLS certificate, proxy or the server).")
 
 
 def _completion(h):

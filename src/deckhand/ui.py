@@ -94,8 +94,8 @@ class UI:
         self.error(msg, *hints)
         raise Abort(code)
 
-    def usage_die(self, msg, hint):
-        self.die(msg, hint, code=2)
+    def usage_die(self, msg, *hints):
+        self.die(msg, *hints, code=2)
 
     def check(self, status, label, detail=""):
         sym, col = {"ok": (self.S["ok"], self.GRN), "fail": (self.S["err"], self.RED),

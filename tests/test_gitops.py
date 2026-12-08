@@ -81,6 +81,14 @@ class GitopsTests(unittest.TestCase):
                                ("GET", "/api/v1/fleet/fleets?per_page=500"): (200, {"teams": [{"id": 3, "name": "Pilot"}]})})
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
+        # deckhand opens links with `open -a <browser>` on macOS: a stand-in records them instead,
+        # so a test run never opens real browser tabs (the ship tests open the PR link).
+        self.opened = self.tmp / "opened.txt"
+        if POSIX:
+            for name in ("open", "xdg-open"):
+                stub = self.bin / name
+                stub.write_text("#!/bin/sh\nprintf '%%s\\n' \"$*\" >> '%s'\nexit 0\n" % self.opened)
+                stub.chmod(0o755)
 
     def tearDown(self):
         self.fake.close()

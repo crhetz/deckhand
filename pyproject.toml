@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "deckhand"
-version = "2.2.0"
+version = "2.3.0"
 description = "deckhand: admin tools for Fleet (fleetdm.com), one CLI for macOS and Windows"
 requires-python = ">=3.9"
 dependencies = ["PyYAML>=6.0"]   # pre-flight repo checks read the gitops YAML
@@ -20,7 +20,7 @@ deckhand = "deckhand.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-deckhand = ["completions/*", "data/*"]
+deckhand = ["data/*"]
 
 [tool.ruff]
 line-length = 140

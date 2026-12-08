@@ -18,7 +18,8 @@ import os
 import uuid
 from pathlib import Path
 
-from .api import FleetError, quote
+from . import endpoints as E
+from .api import FleetError
 from .ui import size
 
 MARKER = "Staging copy for the gitops repo (deckhand upload). Fleets install it with the repo scripts."
@@ -56,7 +57,7 @@ class Multipart:
 
 
 def find_hash(fleet, team_id, sha):
-    body = fleet.get("/api/v1/fleet/software/titles?fleet_id=%s&available_for_install=true&per_page=1000&hash_sha256=%s" % (team_id, sha),
+    body = fleet.get(E.software_titles(team_id, installable=True, sha256=sha),
                      "Listing software in fleet %s" % team_id, label="Looking for this hash in Fleet") or {}
     for t in body.get("software_titles") or []:
         if (t.get("hash_sha256") or "") == sha:
@@ -77,7 +78,7 @@ def upload(app, file):
     u.kv("SHA-256", sha)
     u.kv("Fleet", app.cfg.fleet_url)
     try:
-        fleet.get("/api/v1/fleet/version", "Checking the token", label="Checking Fleet")
+        fleet.get(E.VERSION, "Checking the token", label="Checking Fleet")
         default = None
         if app.cfg.default_fleet:
             try:
@@ -123,7 +124,7 @@ def _post_package(app, p, fields):
     import urllib.request
     mp = Multipart(fields, "software", str(p))  # no fleet_id = Unassigned, as the bash version
     fl = app.fleet
-    req = urllib.request.Request(app.cfg.fleet_url + "/api/v1/fleet/software/package", data=iter(mp), method="POST")
+    req = urllib.request.Request(app.cfg.fleet_url + E.SOFTWARE_PACKAGE, data=iter(mp), method="POST")
     req.add_header("Authorization", "Bearer " + fl.token())
     req.add_header("Accept", "application/json")
     req.add_header("Content-Type", "multipart/form-data; boundary=" + mp.boundary)
@@ -148,13 +149,13 @@ def _post_package(app, p, fields):
 def _replace_old_copy(app, body):
     u, fleet = app.ui, app.fleet
     msg = json.dumps(body)
-    titles = (fleet.get("/api/v1/fleet/software/titles?fleet_id=0&available_for_install=true&per_page=1000",
+    titles = (fleet.get(E.software_titles(0, installable=True),
                         "Listing Unassigned software") or {}).get("software_titles") or []
     ids = [t["id"] for t in titles if t.get("name") and t["name"] in msg]
     if not ids:
         u.die("No Unassigned title matches that message.", "Check Software > Unassigned in Fleet.")
     for tid in ids:
-        t = (fleet.get("/api/v1/fleet/software/titles/%s?fleet_id=0" % quote(tid), "Reading title %s" % tid) or {}).get("software_title") or {}
+        t = (fleet.get(E.software_title(tid, 0), "Reading title %s" % tid) or {}).get("software_title") or {}
         pk = [x for x in (t.get("packages") or []) + [t.get("software_package")] if x]
         label = "%s / %s" % (t.get("name"), ", ".join(sorted({str(x.get("version")) for x in pk})))
         if not pk or not all(ANY_MARKER in (x.get("install_script") or "") for x in pk):
@@ -163,7 +164,7 @@ def _replace_old_copy(app, body):
         if not u.confirm("Remove that older staging copy and upload this one?"):
             u.info("Stopped. Nothing changed.")
             return False
-        fleet.request("DELETE", "/api/v1/fleet/software/titles/%s/available_for_install?fleet_id=0" % quote(tid),
+        fleet.request("DELETE", E.software_title_remove(tid, 0),
                       "Removing title %s" % tid, label="Removing the older staging copy")
         u.ok("Removed the older staging copy (title %s)." % tid)
     return True
