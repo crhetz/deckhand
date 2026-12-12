@@ -33,6 +33,9 @@ def ident(h):
     return ("GET", H + "/identifier/" + h["display_name"])
 
 
+SCRIPTS3 = "/api/v1/fleet/scripts?fleet_id=3&per_page=500"
+
+
 class CommandTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="deckhand-cmd-"))
@@ -40,6 +43,7 @@ class CommandTests(unittest.TestCase):
             ident(PC): (200, {"host": PC}), ident(MAC): (200, {"host": MAC}), ident(OFF): (200, {"host": OFF}),
             ("GET", H + "/7"): (200, {"host": PC}),
             ("GET", "/api/v1/fleet/fleets?per_page=500"): (200, {"teams": [{"id": 3, "name": "Pilot"}, {"id": 4, "name": "Main"}]}),
+            ("GET", SCRIPTS3): (200, {"scripts": [{"id": 11, "name": "fix.ps1"}, {"id": 12, "name": "gone.ps1"}, {"id": 13, "name": "mac.sh"}]}),
         })
         self.diag = self.tmp / "diag"
         self.diag.mkdir()
@@ -146,7 +150,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(json.loads(out)["hosts"][0]["id"], 7)
         rc, _, err = self.deckhand("labels", "devices")
         self.assertEqual(rc, 1)
-        self.assertIn("matches several labels", err)
+        self.assertIn("matches more than one label (2)", err)
 
     def test_scripts_by_fleet_and_by_host(self):
         self.fake.routes[("GET", "/api/v1/fleet/scripts?fleet_id=3&per_page=500")] = (200, {"scripts": [{"id": 1, "name": "fix.ps1"}]})
@@ -346,30 +350,75 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(self.deckhand("install", "PC-0001", "Zoom", "--json")[0], 2)
         self.assertEqual(self.deckhand("install", "PC-0001", "--timeout", "0")[0], 2)
 
-    # ------------------------------------------------------------------ diag
-    def test_diag_list_pick_and_run(self):
+    # ------------------------------------------------------------------ run by name (diag is an alias)
+    def diags(self):
         (self.diag / "Get-Disk.ps1").write_text("# Get-Disk - Disk space and health (read-only)\nWrite-Output disk\n")
         (self.diag / "Invoke-Fix.ps1").write_text("# Invoke-Fix - Resets the cache\nRemove-Item C:\\x\n")
-        rc, out, err = self.deckhand("diag", "--list")
-        self.assertEqual(rc, 0, err)
-        self.assertIn("Disk\tread-only\tDisk space and health (read-only)", out)
-        self.assertIn("Fix\tchanges PC\tResets the cache", out)
         self.fake.routes[("POST", "/api/v1/fleet/scripts/run/sync")] = (200, {"output": "disk\n", "exit_code": 0})
-        rc, _, err = self.deckhand("diag", "PC-0001", "disk", answers=["y"])
-        self.assertEqual(rc, 0, err)
-        self.assertIn("Run Get-Disk.ps1 on PC-0001", err)
-        rc, _, err = self.deckhand("diag", "PC-0001", answers=["2", "n"])   # picked from the list
-        self.assertEqual(rc, 0, err)
-        self.assertIn("(changes the PC)", err)
-        self.assertEqual(len(self.posts()), 1)
-        self.assertEqual(self.deckhand("diag", "PC-0001", "ps1", answers=["y"])[0], 2)  # ambiguous
-        self.assertEqual(self.deckhand("diag", "PC-0001", "nothing")[0], 1)
-        self.assertEqual(self.deckhand("diag")[0], 2)
 
-    def test_diag_with_no_scripts(self):
+    def test_run_by_name_from_diag_folder(self):
+        self.diags()
+        for cmd in ("run", "diag"):
+            rc, _, err = self.deckhand(cmd, "PC-0001", "disk", answers=["y"])
+            self.assertEqual(rc, 0, err)
+            self.assertIn("Run Get-Disk.ps1 on PC-0001", err)
+        self.assertIn("Write-Output disk", self.posts()[0][1]["script_contents"])
+        self.assertEqual(len(list(self.logs.glob("run-*"))), 2)
+
+    def test_run_by_name_from_fleet_library(self):
+        self.diags()
+        rc, _, err = self.deckhand("run", "PC-0001", "fix.ps1", "--no-log", answers=["y"])   # exact library name wins over Invoke-Fix.ps1
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.posts()[0][1], {"host_id": 7, "script_name": "fix.ps1", "fleet_id": 3})
+        self.assertFalse(self.logs.exists())
+        rc, _, err = self.deckhand("diag", "PC-0001", "gone", "--no-log", answers=["y"])     # part of a library name, via diag
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.posts()[1][1]["script_name"], "gone.ps1")
+        self.assertFalse(self.logs.exists())   # --no-log works the same for diag
+
+    def test_run_pick_list_and_ambiguous(self):
+        self.diags()
+        rc, _, err = self.deckhand("run", "PC-0001", answers=["2", "n"])   # no name: pick from everything
+        self.assertEqual(rc, 0, err)
+        self.assertIn("Invoke-Fix.ps1", err)
+        self.assertIn("(changes the PC)", err)
+        self.assertNotIn("mac.sh", err)   # only Windows scripts for a Windows host
+        rc, _, err = self.deckhand("run", "PC-0001", "fix", answers=["1", "y"])   # Invoke-Fix.ps1 and fix.ps1 both match: pick
+        self.assertEqual(rc, 0, err)
+        self.assertIn("matches 2 of them", err)
+        self.assertEqual(len(self.posts()), 1)
+        rc, _, err = self.deckhand("run", "PC-0001", "fix")                     # no terminal: listed, never guessed
+        self.assertEqual(rc, 1)
+        self.assertIn("matches more than one script", err)
+        self.assertEqual(self.deckhand("run", "PC-0001", "ps1", answers=["x"])[0], 2)   # nothing picked
+        self.assertEqual(self.deckhand("run", "PC-0001", "nothing")[0], 1)
+        self.assertEqual(self.deckhand("diag")[0], 2)
+        self.assertEqual(self.deckhand("run", "PC-0001")[0], 2)                  # no name, no terminal
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_run_saved_keeps_to_library(self):
+        self.diags()
+        self.assertEqual(self.deckhand("run", "PC-0001", "--saved", "disk")[0], 1)   # Get-Disk.ps1 is in the diag folder only
+        rc, _, err = self.deckhand("run", "PC-0001", "--saved", "fix", "--no-log", answers=["y"])
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.posts()[0][1]["script_name"], "fix.ps1")
+
+    def test_run_list(self):
+        self.diags()
+        rc, out, err = self.deckhand("run", "--list")   # no host and no default fleet: the diag folder
+        self.assertEqual(rc, 0, err)
+        self.assertIn("Get-Disk.ps1\tdiag folder\tread-only\tDisk space and health (read-only)", out)
+        self.assertIn("Invoke-Fix.ps1\tdiag folder\tchanges PC\tResets the cache", out)
+        rc, out, err = self.deckhand("diag", "PC-0001", "-l")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("fix.ps1\tfleet\t-\tPilot library", out)
+        self.assertNotIn("mac.sh", out)
+        self.assertEqual(self.deckhand("run", "PC-0001", "disk", "--list")[0], 2)
+
+    def test_run_list_with_no_scripts(self):
         rc, _, err = self.deckhand("diag", "--list")
         self.assertEqual(rc, 1)
-        self.assertIn("No diagnostic scripts in", err)
+        self.assertIn("No scripts in", err)
 
 
 if __name__ == "__main__":

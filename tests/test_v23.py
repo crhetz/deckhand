@@ -66,6 +66,15 @@ class V23(unittest.TestCase):
         self.assertIn("PC-0001", out)
         self.assertNotIn(E.host_live_query(9), [p for p, _ in self.posts()])
 
+    def test_ask_report_partial_name_and_no_answers(self):
+        self.route(E.reports(), {"reports": [{"id": 9, "name": "Uptime report"}]})
+        self.route(E.reports(3), {"reports": []})
+        self.route(E.report_run(9), {"results": [], "targeted_host_count": 1, "responded_host_count": 0}, "POST")
+        rc, out, err = self.deckhand("ask", "PC-0001", "--report", "uptime")
+        self.assertEqual(rc, 4, err)
+        self.assertIn("No rows came back", err)
+        self.assertIn(E.report_run(9), [p for p, _ in self.posts()])
+
     def test_questions_file_adds_and_rejects(self):
         f = self.tmp / "q.yml"
         f.write_text("disk-c:\n  about: C free\n  windows: SELECT 1\n")
@@ -276,10 +285,11 @@ class V23(unittest.TestCase):
                 self.assertIn(c.name, text, (shell, c.name))
                 for o in c.opts:
                     self.assertIn(o.flag, text, (shell, c.name, o.flag))
-        for n in names:
-            rc, out, _ = self.deckhand(n, "--help")
-            self.assertEqual(rc, 0, n)
-            self.assertTrue(out.strip(), n)
+        for c in COMMANDS_SPEC:
+            rc, out, _ = self.deckhand(c.name, "--help")
+            self.assertEqual(rc, 0, c.name)
+            for o in c.opts:  # the help names every option the command takes
+                self.assertIn(o.flag, out, (c.name, o.flag))
 
     def test_bundled_data_files_are_found(self):
         # gitops became a package in 2.3; its lint script path must still reach deckhand/data

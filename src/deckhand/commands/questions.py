@@ -91,13 +91,9 @@ class QuestionCommands:
             self.fail(e)
 
     def _label_hosts(self, label):
-        labels = self.get(E.LABELS, "Listing labels", label="Finding label %s" % label).get("labels") or []
-        exact = [x for x in labels if (x.get("name") or "").lower() == label.lower()]
-        hits = exact or [x for x in labels if label.lower() in (x.get("name") or "").lower()]
-        if len(hits) != 1:
-            self.ui.die("No single label matches '%s'." % label, ("It matches: " + ", ".join(x["name"] for x in hits)) if hits else "List them: deckhand labels")
-        body = self.get(E.label_hosts(hits[0]["id"]), "Listing hosts in %s" % hits[0]["name"], label="Loading %s" % hits[0]["name"])
-        return hits[0]["name"], body.get("hosts") or []
+        lab = self.find_label(label)
+        body = self.get(E.label_hosts(lab["id"]), "Listing hosts in %s" % lab["name"], label="Loading %s" % lab["name"])
+        return lab["name"], body.get("hosts") or []
 
     def _ask_label(self, label, text, report, qs, opts):
         lname, hosts = self._label_hosts(label)
@@ -129,10 +125,10 @@ class QuestionCommands:
         fids = sorted({fleet_id_of(h.get("json") or {}) for h in hosts} - {0})
         for fid in fids:
             reps += renamed(self.get(E.reports(fid), "Listing reports"), "reports", "queries", [])
-        hit = [r for r in reps if (r.get("name") or "").lower() == name.lower()]
-        if not hit:
-            self.ui.die("No report named '%s' here." % name, "Names: " + ", ".join(sorted({r.get("name", "?") for r in reps}))[:400])
-        body = self.fleet.post(E.report_run(hit[0]["id"]), "Running %s" % name, body={"host_ids": [h["id"] for h in hosts]}, timeout=120,
+        rep = self.pick_named(list({r["id"]: r for r in reps if r.get("id") is not None}.values()), name, "report",
+                              "Reports here: " + (", ".join(sorted({r.get("name", "?") for r in reps}))[:400] or "none"))
+        name = rep["name"]
+        body = self.fleet.post(E.report_run(rep["id"]), "Running %s" % name, body={"host_ids": [h["id"] for h in hosts]}, timeout=120,
                                label="Running %s on %d PC%s" % (name, len(hosts), "" if len(hosts) == 1 else "s")) or {}
         names = {h["id"]: h.get("name") or "?" for h in hosts}
         out = []
@@ -156,10 +152,17 @@ class QuestionCommands:
         cols = _columns(rows) or ["host"]
         foot = "%d answered" % answered + ("  %d no answer" % no_answer if no_answer else "") + \
                ("  %d offline" % offline if offline else "") + ("  %d errors" % len(errs) if errs else "")
-        self.emit(cols, [[r.get(c) for c in cols] for r in rows], opts, raw=rows, footer=foot)
+        if rows:
+            self.emit(cols, [[r.get(c) for c in cols] for r in rows], opts, raw=rows, footer=foot)
+        else:
+            self.ui.info("No rows came back (%s)." % foot)
+            if opts.get("--json"):
+                self.out("[]")
         for name, err in errs[:10]:
             self.ui.warn("%s: %s" % (name, err))
-        return 1 if errs and not answered else 0
+        if errs and not answered:
+            return 1
+        return 4 if not answered else 0  # 4 = nobody answered in time, like a single offline host
 
     # ======================================================================== software
     def c_software(self, args):
@@ -169,10 +172,7 @@ class QuestionCommands:
             self.ui.usage_die("Which app?", "Example: deckhand software chrome")
         fid, fname = (None, "all fleets")
         if opts.get("--fleet"):
-            try:
-                fid, fname = self.fleet.find_team(opts["--fleet"])
-            except FleetError as e:
-                self.fail(e)
+            fid, fname = self.fleet.find_team(opts["--fleet"])
         titles = self.get(E.software_titles(fid, query=name, per_page=50), "Searching software",
                           label="Looking for %s" % name).get("software_titles") or []
         exact = [t for t in titles if (t.get("name") or "").lower() == name.lower()]

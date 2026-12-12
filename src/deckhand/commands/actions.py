@@ -1,4 +1,4 @@
-"""Commands that change a PC, always after a card and a [y/N]: run, refetch, install, diag."""
+"""Commands that change a PC, always after a card and a [y/N]: run (also diag), refetch, install."""
 from __future__ import annotations
 
 import json
@@ -12,43 +12,87 @@ from pathlib import Path
 from .. import render
 from .. import endpoints as E
 from ..api import FleetError
-from ..ui import Abort, duration, size
+from ..ui import duration, size
 
 
 class ActionCommands:
-    # ======================================================================== run
+    # ======================================================================== run (also: diag)
     def c_run(self, args):
-        ident, file, saved, log = "", "", "", True
-        i = 0
-        while i < len(args):
-            a = args[i]
-            if a == "--saved":
-                saved = self.need_val(a, args, i)
-                i += 1
-            elif a == "--no-log":
-                log = False
-            elif a.startswith("-"):
-                self.bad_option(a)
-            elif not ident:
-                ident = a
-            elif not file:
-                file = a
-            else:
-                self.ui.usage_die("Too many arguments.", "Run: deckhand run --help")
-            i += 1
+        """deckhand run <host> [name|file]: one command for every script. A real file path runs that file;
+        anything else is a name matched (api.match_name) against the diag folder and the host's fleet
+        library. No name, or several matches: pick from a list. --saved keeps to the fleet library."""
+        opts, pos = self.parse(args, max_pos=2)
+        ident, want = (pos + ["", ""])[:2]
+        saved, log, list_ = opts.get("--saved", ""), not opts.get("--no-log"), opts.get("--list")
+        if want and saved:
+            self.ui.usage_die("Give a script name or --saved, not both.", "Run: deckhand run --help")
+        want = want or saved
+        if list_:
+            if want:
+                self.ui.usage_die("--list shows them all; drop the script name.", "Run: deckhand run --help")
+            return self.list_scripts(ident)
         if not ident:
-            self.ui.usage_die("Which host?", "deckhand run <host> <file.ps1>")
-        if file and saved:
-            self.ui.usage_die("Give a file or --saved, not both.", "Run: deckhand run --help")
-        if not file and not saved:
-            self.ui.usage_die("Which script? Give a file or --saved <name>.", "deckhand run %s <file.ps1>" % ident)
-        if file and not os.path.isfile(file):
-            self.ui.die("No file %s" % file)
-        return self.run_on_host(ident, file, saved, log)
-
-    def run_on_host(self, ident, file, saved, log, desc=""):
-        u = self.ui
+            self.ui.usage_die("Which host?", "deckhand run <host> [script]   or   deckhand run --list")
+        if want and not saved and (os.path.isfile(want) or _looks_like_path(want)):
+            if not os.path.isfile(want):
+                self.ui.die("No file %s" % want, "A name without a folder is looked up in %s and the fleet library." % self.cfg.diag_dir)
+            return self.run_on_host(self.resolve(ident), want, "", log)
         h = self.resolve(ident)
+        items = self.script_items(h, diag=not saved)
+        if saved and not items:
+            self.ui.die("%s has no saved scripts %s can run." % (h["team"], h["name"]), "See them: deckhand scripts --fleet \"%s\"" % h["team"])
+        if not items:
+            self.ui.die("No scripts for %s: none in %s and none in %s's library." % (h["platform"], self.cfg.diag_dir, h["team"]),
+                        "Put .ps1 or .sh files in the diag folder (diag_dir / DECKHAND_DIAG_DIR), or give a file path.")
+        if want:
+            it = self.pick_named(items, want, "script", "See them: deckhand run %s --list" % h["name"], choose=_script_line)
+        else:
+            it = self.pick("Which script?", items, _script_line,
+                           usage=("Which script?", "deckhand run %s <name>   or   deckhand run %s --list" % (h["name"], h["name"])))
+        if it["from"] == "diag":
+            desc = it["desc"] if it["desc"] != "-" else ""
+            if it["kind"] == "changes PC":
+                desc = (desc + "  " if desc else "") + "%s(changes the PC)%s" % (self.ui.YEL, self.ui.R)
+            return self.run_on_host(h, it["path"], "", log, desc)
+        return self.run_on_host(h, "", it["name"], log)
+
+    def script_items(self, h=None, diag=True):
+        """What deckhand run can run: the diag folder and the fleet library (the host's fleet, or the
+        default fleet with no host), as dicts with name, from, kind, desc (and path for diag files).
+        With a host, only scripts for its platform (.ps1 on Windows, .sh elsewhere)."""
+        items = []
+        if diag:
+            items += [{"name": os.path.basename(r[0]), "path": r[0], "from": "diag", "kind": r[3], "desc": r[2]} for r in self.diag_rows()]
+        if h:
+            tid, tname = h["team_id"], h["team"]
+        elif self.cfg.default_fleet:
+            tid, tname = self.fleet.find_team(self.cfg.default_fleet)
+        else:
+            tid = tname = None
+        if tid is not None:
+            body = self.get(E.scripts(tid), "Listing scripts in %s" % tname, label="Loading scripts in %s" % tname)
+            items += [{"name": s["name"], "from": "fleet", "kind": "-", "desc": "%s library" % tname}
+                      for s in body.get("scripts") or [] if s.get("name")]
+        if h:
+            ext = ".ps1" if h["platform"] == "windows" else ".sh"
+            items = [x for x in items if x["name"].lower().endswith(ext)]
+        return items
+
+    def list_scripts(self, ident):
+        h = self.resolve(ident) if ident else None
+        items = self.script_items(h)
+        if not items:
+            self.ui.die("No scripts in %s%s." % (self.cfg.diag_dir, " or %s's library" % h["team"] if h else ""),
+                        "Put .ps1 or .sh files there (diag_dir / DECKHAND_DIAG_DIR), or set default_fleet to list a fleet library.")
+        if h:
+            self.ui.header("Scripts %s can run  %s(%s)%s" % (h["name"], self.ui.D, h["platform"], self.ui.R))
+        render.table(["Name", "From", "Kind", "What it does"],
+                     [[x["name"], "diag folder" if x["from"] == "diag" else "fleet", x["kind"], x["desc"]] for x in items])
+        return 0
+
+    def run_on_host(self, h, file, saved, log, desc=""):
+        """Runs a file or a saved script (by its exact library name) on host h, after the card and [y/N]."""
+        u = self.ui
         if file:
             base = os.path.basename(file)
             if file.endswith(".ps1"):
@@ -68,7 +112,7 @@ class ActionCommands:
                 u.die("Could not read %s as UTF-8 text." % file)
             if len(text) > 10000:
                 u.die("%s is %d characters; Fleet runs at most 10,000 in an ad-hoc script." % (base, len(text)),
-                      "Trim it, or add it as a saved script in the repo and run it with: deckhand run <host> --saved <name>")
+                      "Trim it, or add it as a saved script in the repo and run it by name: deckhand run <host> <name>")
             kind, label = size(nbytes), base
         else:
             label, kind = saved, "saved script in %s" % h["team"]
@@ -173,24 +217,15 @@ class ActionCommands:
 
     # ======================================================================== refetch
     def c_refetch(self, args):
-        ident, wait = "", True
-        for a in args:
-            if a == "--no-wait":
-                wait = False
-            elif a.startswith("-"):
-                self.bad_option(a)
-            elif ident:
-                self.ui.usage_die("One host at a time.", "Run: deckhand refetch --help")
-            else:
-                ident = a
+        opts, pos = self.parse(args)
+        if len(pos) > 1:
+            self.ui.usage_die("One host at a time.", "Run: deckhand refetch --help")
+        ident, wait = (pos or [""])[0], not opts.get("--no-wait")
         if not ident:
             self.ui.usage_die("Which host?", "deckhand refetch <host>")
         h = self.resolve(ident)
-        try:
-            self.fleet.post(E.host_refetch(h["id"]), "Asking %s to refetch" % h["name"], timeout=30,
-                            label="Asking %s for fresh data" % h["name"])
-        except FleetError as e:
-            self.fail(e)
+        self.fleet.post(E.host_refetch(h["id"]), "Asking %s to refetch" % h["name"], timeout=30,
+                        label="Asking %s for fresh data" % h["name"])
         self.ui.ok("Asked %s to send fresh data." % h["name"])
         if h["status"] != "online":
             self.ui.info("%s is %s. It sends fresh data when it comes back online." % (h["name"], h["status"]))
@@ -228,26 +263,9 @@ class ActionCommands:
 
     # ======================================================================== install
     def c_install(self, args):
-        ident, pkg, list_, wait, tmin, js = "", "", False, True, "15", False
-        i = 0
-        while i < len(args):
-            a = args[i]
-            if a in ("--list", "-l"):
-                list_ = True
-            elif a == "--json":
-                js = True
-            elif a == "--no-wait":
-                wait = False
-            elif a == "--timeout":
-                tmin = self.need_val(a, args, i)
-                i += 1
-            elif a.startswith("-"):
-                self.bad_option(a)
-            elif not ident:
-                ident = a
-            else:
-                pkg = a if not pkg else pkg + " " + a
-            i += 1
+        opts, pos = self.parse(args)
+        ident, pkg = (pos or [""])[0], " ".join(pos[1:])
+        list_, js, wait, tmin = opts.get("--list"), opts.get("--json"), not opts.get("--no-wait"), opts.get("--timeout", "15")
         if not tmin.isdigit() or tmin == "0":
             self.ui.usage_die("--timeout takes minutes, for example 15.", "Run: deckhand install --help")
         if js and pkg:
@@ -302,11 +320,8 @@ class ActionCommands:
         if not ok:
             u.info("Stopped. Nothing was installed.")
             return 0
-        try:
-            self.fleet.post(E.host_software_install(h["id"], tid), "Installing %s on %s" % (name, h["name"]),
-                            label="Asking Fleet to install %s" % name)
-        except FleetError as e:
-            self.fail(e)
+        self.fleet.post(E.host_software_install(h["id"], tid), "Installing %s on %s" % (name, h["name"]),
+                        label="Asking Fleet to install %s" % name)
         u.ok("Queued in Fleet.")
         if not wait or h["status"] != "online":
             u.hint("Check on it: deckhand install %s --list" % h["name"])
@@ -398,41 +413,11 @@ class ActionCommands:
             rows.append((str(f), short, desc or "-", "read-only" if ro else "changes PC"))
         return rows
 
-    def c_diag(self, args):
-        ident, name, list_ = "", "", False
-        for a in args:
-            if a in ("--list", "-l"):
-                list_ = True
-            elif a.startswith("-"):
-                self.bad_option(a)
-            elif not ident:
-                ident = a
-            elif not name:
-                name = a
-            else:
-                self.ui.usage_die("Too many arguments.", "Run: deckhand diag --help")
-        rows = self.diag_rows()
-        if not rows:
-            self.ui.die("No diagnostic scripts in %s." % self.cfg.diag_dir, "Put .ps1 files there, or set diag_dir / DECKHAND_DIAG_DIR.")
-        if list_ or not ident:
-            if not list_ and not ident:
-                self.ui.usage_die("Which host?", "deckhand diag <host> [name]   or   deckhand diag --list")
-            render.table(["Name", "Kind", "What it does"], [[r[1], r[3], r[2]] for r in rows])
-            return 0
-        if name:
-            match = [r for r in rows if name.lower() in os.path.basename(r[0]).lower()]
-            if not match:
-                self.ui.die("No diagnostic matches '%s'." % name, "See them: deckhand diag --list")
-            if len(match) > 1:
-                self.ui.error("'%s' matches %d diagnostics:" % (name, len(match)))
-                for r in match:
-                    self.ui._e("    %s  (%s)" % (r[1], r[3]))
-                self.ui.hint("Use more of the name.")
-                raise Abort(2)
-            row = match[0]
-        else:
-            row = self.pick("Which diagnostic?", rows, lambda r: "%-14s %s" % (r[1], r[2]))
-        desc = row[2]
-        if row[3] == "changes PC":
-            desc += "  %s(changes the PC)%s" % (self.ui.YEL, self.ui.R)
-        return self.run_on_host(ident, row[0], "", True, desc)
+
+def _looks_like_path(s):
+    return s.startswith(("~", ".")) or "/" in s or "\\" in s
+
+
+def _script_line(x):
+    tag = "diag" if x["from"] == "diag" else "fleet"
+    return "%-34s %-6s %s" % (x["name"], tag, x["desc"])

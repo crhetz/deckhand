@@ -83,8 +83,8 @@ def _bash_arg(a):
         return '$(compgen -f -- "$cur")'
     if a.kind == "staging":
         return '$(compgen -d -- "${cur:-$root/staging/}")'
-    if a.kind == "diag":
-        return ('$(for d in "${DECKHAND_DIAG_DIR:-$root/diag}"/*.ps1 "${DECKHAND_DIAG_DIR:-$root/diag}"/*.sh; do [ -f "$d" ] || continue; '
+    if a.kind == "script":
+        return ('$(compgen -f -- "$cur") $(for d in "${DECKHAND_DIAG_DIR:-$root/diag}"/*.ps1 "${DECKHAND_DIAG_DIR:-$root/diag}"/*.sh; do [ -f "$d" ] || continue; '
                 'd="${d##*/}"; d="${d%.*}"; d="${d#Get-}"; d="${d#Test-}"; d="${d#Invoke-}"; echo "$d"; done | grep -- "^$cur")')
     if a.kind == "choice":
         return '$(compgen -W "%s" -- "$cur")' % " ".join(a.choices)
@@ -120,6 +120,7 @@ _deckhand_diags() {
   done
   _describe -t diags 'diagnostic' items
 }
+_deckhand_scripts() { _deckhand_diags; _files -g "*.(ps1|sh)"; }
 _deckhand_staging() { _files -/ -W "${DECKHAND_ROOT:-$HOME/deckhand}/staging"; }
 
 _deckhand() {
@@ -158,8 +159,8 @@ def _zsh_action(a):
         return "_deckhand_hosts"
     if a.kind == "file":
         return '_files -g "*.(%s)"' % "|".join(a.globs) if a.globs else "_files"
-    if a.kind == "diag":
-        return "_deckhand_diags"
+    if a.kind == "script":
+        return "_deckhand_scripts"
     if a.kind == "staging":
         return "_deckhand_staging"
     if a.kind == "choice":
@@ -239,7 +240,7 @@ Register-ArgumentCompleter -Native -CommandName deckhand, deckhand.exe -ScriptBl
 def _ps_arg(a, opts):
     if a.kind == "host":
         return "$hosts + @(%s)" % opts
-    if a.kind == "diag":
+    if a.kind == "script":
         return "& $diags"
     if a.kind == "staging":
         return "& $staging"

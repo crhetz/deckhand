@@ -11,7 +11,7 @@ from .. import __version__, browser, config, secrets
 from .. import endpoints as E
 from ..api import FleetError
 from ..ui import is_terminal
-from . import COMMANDS
+from . import ALIASES, COMMANDS
 
 PKG = Path(__file__).resolve().parent.parent
 
@@ -19,8 +19,7 @@ PKG = Path(__file__).resolve().parent.parent
 class AdminCommands:
     # ======================================================================== tui
     def c_tui(self, args):
-        for a in args:
-            self.ui.usage_die("Unknown argument %s" % a, "Textual comes with the [tui] extra now; see: deckhand tui --help")
+        self.parse(args, max_pos=0)
         try:
             import textual  # noqa: F401
         except ImportError:
@@ -35,21 +34,12 @@ class AdminCommands:
     # ======================================================================== login
     def c_login(self, args):
         from .. import setup
-        team, token_only, i = None, False, 0
-        while i < len(args):
-            a = args[i]
-            if a == "--from":
-                team = Path(os.path.expanduser(self.need_val(a, args, i)))
-                i += 2
-                continue
-            if a == "--token-only":
-                token_only = True
-            elif a.startswith("-"):
-                self.bad_option(a)
-            else:
-                self.ui.usage_die("deckhand login takes no token on the command line.",
-                                  "It asks for the token, so it never lands in your shell history.")
-            i += 1
+        opts, pos = self.parse(args)
+        if pos:
+            self.ui.usage_die("deckhand login takes no token on the command line.",
+                              "It asks for the token, so it never lands in your shell history.")
+        team = Path(os.path.expanduser(opts["--from"])) if opts.get("--from") else None
+        token_only = opts.get("--token-only")
         if team is not None and not team.is_file():
             self.ui.die("Settings file %s is not there." % team)
         if not is_terminal(sys.stdin):
@@ -79,6 +69,7 @@ class AdminCommands:
         u.check("ok" if p.returncode == 0 else "warn", "fleetctl debug", "exit %d (details above)" % p.returncode)
 
     def c_doctor(self, args):
+        self.parse(args, max_pos=0)
         u = self.ui
         fails = warns = 0
         u._e("%s==>%s %sdeckhand doctor%s%s" % (u.BLU + u.B, u.R, u.B, u.R, u.edition(self.cfg.team_name, self.cfg.team_color)))
@@ -215,12 +206,14 @@ class AdminCommands:
     # ======================================================================== completion / version
     def c_completion(self, args):
         from ..shellcomplete import SHELLS, generate
-        if not args or args[0] not in SHELLS:
+        _, pos = self.parse(args, max_pos=1)
+        if not pos or pos[0] not in SHELLS:
             self.ui.usage_die("Say which shell: zsh, bash or powershell.", "Run: deckhand completion --help")
-        sys.stdout.write(generate(args[0]))
+        sys.stdout.write(generate(pos[0]))
         return 0
 
     def c_version(self, args):
+        self.parse(args, max_pos=0)
         self.out("deckhand %s%s" % (__version__, " (%s edition)" % self.cfg.team_name if self.cfg.team_name else ""))
         tok, _ = secrets.load_token()
         if tok:
@@ -231,10 +224,12 @@ class AdminCommands:
 
     def c_help(self, args):
         from ..helptext import show
-        if args:
-            if args[0] in COMMANDS:
-                show(self, args[0])
+        _, pos = self.parse(args, max_pos=1)
+        if pos:
+            name = ALIASES.get(pos[0], pos[0])
+            if name in COMMANDS:
+                show(self, name)
                 return 0
-            self.ui.usage_die("No help for '%s'." % args[0], "See all commands: deckhand --help")
+            self.ui.usage_die("No help for '%s'." % pos[0], "See all commands: deckhand --help")
         show(self, "help")
         return 0

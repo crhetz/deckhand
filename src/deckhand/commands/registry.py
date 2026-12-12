@@ -23,7 +23,7 @@ class Opt:
 
 @dataclass(frozen=True)
 class Arg:
-    kind: str                 # host | file | diag | staging | text | choice | command
+    kind: str                 # host | file | script | staging | text | choice | command
     help: str
     globs: tuple = ()         # for kind="file": ("ps1", "sh")
     choices: tuple = ()       # for kind="choice"
@@ -94,18 +94,21 @@ COMMANDS_SPEC = (
         (("csp <host> <CSP path>", "Read a Windows MDM policy value (CSP Get only, never a change)"),),
         (JSON,), (HOST, Arg("text", "CSP path, e.g. ./Device/Vendor/MSFT/Policy/Result/...")),),
     # ---------------------------------------------------------------- Scripts on PCs
-    Cmd("run", "Scripts on PCs", "Run a script on one host (asks first)",
-        (("run <host> <file.ps1>", "Run a script file on one host (asks first)"),
-         ("run <host> --saved <name>", "Run a script from the host's fleet script library")),
-        (Opt("--saved", "Script from the fleet library", "text"), Opt("--no-log", "Don't save the output")),
-        (HOST, Arg("file", "script file", globs=("ps1", "sh")))),
+    Cmd("run", "Scripts on PCs", "Run a script on one host: diag folder, fleet library or a file (asks first)",
+        (("run <host> [name]", "Run a script by name from {diag_dir} or the fleet library (asks first)"),
+         ("run <host> <file.ps1>", "Run any script file; no name = pick from a list; --list shows them")),
+        (Opt("--list", "List the scripts it can run", short="-l"), Opt("--saved", "Only the fleet library", "text"),
+         Opt("--no-log", "Don't save the output")),
+        (HOST, Arg("script", "script name or file", globs=("ps1", "sh"))), ("diag",)),
     Cmd("install", "Scripts on PCs", "Install a package on a host (asks first)",
         (("install <host> <package>", "Install a Fleet package on one host (asks first)"),),
         (Opt("--list", "What the host can install", short="-l"), Opt("--no-wait", "Queue and return"), JSON,
          Opt("--timeout", "Minutes to wait", "number")), (HOST, Arg("text", "package name"))),
-    Cmd("diag", "Scripts on PCs", "Run a diagnostic from your diag folder (asks first)",
-        (("diag <host> [name]", "Run a diagnostic from {diag_dir} (asks first)"),),
-        (Opt("--list", "List diagnostics", short="-l"),), (HOST, Arg("diag", "diagnostic"))),
+    Cmd("cancel", "Scripts on PCs", "Cancel a host's queued scripts and installs (asks first)",
+        (("cancel <host>", "Cancel what is queued on a host: scripts, installs (asks first)"),
+         ("cancel <host> --scripts-only", "Only queued scripts; --list shows the queue")),
+        (Opt("--scripts-only", "Only scripts, leave installs queued"), Opt("--list", "Show the queue, cancel nothing", short="-l"),
+         JSON), (HOST,)),
     Cmd("scripts", "Scripts on PCs", "List a fleet's script library",
         (("scripts [--fleet <name>]", "List a fleet's script library (default {default_fleet})"),
          ("scripts --host <host>", "Scripts a host can run, with each one's last run")),
@@ -120,9 +123,11 @@ COMMANDS_SPEC = (
     # ---------------------------------------------------------------- gitops repo
     Cmd("ship", "gitops repo", "Staging folder to PR",
         (("ship [name]", "Pick a staging folder: apply, pre-flight, review, [y/N], draft PR"),),
-        (Opt("--here", "Changes already in the clone"),), (Arg("staging", "staging folder"), Arg("text", "PR title"))),
+        (Opt("--here", "Changes already in the clone"), Opt("--list", "Staging folders ready to ship", short="-l"),
+         Opt("--all-ps", "Lint every .ps1, not only changed ones")), (Arg("staging", "staging folder"), Arg("text", "PR title"))),
     Cmd("push", "gitops repo", "Branch + PR from the clone",
-        (("push \"<title>\"", "Draft PR from the changes already in your clone"),), (), (Arg("text", "PR title"),)),
+        (("push \"<title>\"", "Draft PR from the changes already in your clone"),), (Opt("--all-ps", "Lint every .ps1, not only changed ones"),),
+        (Arg("text", "PR title"),)),
     Cmd("preflight", "gitops repo", "Pre-flight checks only",
         (("preflight [--all-ps]", "Pre-flight checks only (YAML, lint, dry-run)"),), (Opt("--all-ps", "Lint every .ps1"),)),
     Cmd("check", "gitops repo", "Same checks as the PR GitHub Action",

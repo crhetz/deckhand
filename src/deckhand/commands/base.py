@@ -10,7 +10,8 @@ from datetime import datetime
 from pathlib import Path
 
 from .. import config, render
-from ..api import Fleet, FleetError, host_name
+from .. import endpoints as E
+from ..api import Fleet, FleetError, host_name, match_name
 from ..ui import UI, Abort, is_terminal
 
 
@@ -74,6 +75,27 @@ class Base:
             w.writerows([["" if c is None else c for c in r] for r in rows])
         else:
             render.table(headers, rows, flex=flex, footer=footer)
+
+    def pick_named(self, items, want, what, see="", choose=None):
+        """One item by name or a unique part of it (api.match_name), or stop: none matches, or
+        several do (they are listed). what is e.g. "policy"; see is where to list them all.
+        With choose (a label function) and a terminal, several matches become a pick list instead."""
+        hits = match_name(items, want)
+        if len(hits) == 1:
+            return hits[0]
+        if not hits:
+            self.ui.die("No %s matches '%s'." % (what, want), see or "Use the name as Fleet shows it, or a unique part of it.")
+        if choose and is_terminal(self.ui.stdin):
+            self.ui.info("'%s' matches %d of them:" % (want, len(hits)))
+            return self.pick("Which %s?" % what, hits, choose)
+        names = sorted(x.get("name", "?") for x in hits)
+        self.ui.die("'%s' matches more than one %s (%d): %s%s" % (want, what, len(hits), ", ".join(names[:8]), ", ..." if len(names) > 8 else ""),
+                    "Use more of the name (in quotes if it has spaces).")
+
+    def find_label(self, name):
+        """A label by name or a unique part of it."""
+        labels = self.get(E.LABELS, "Listing labels", label="Finding label %s" % name).get("labels") or []
+        return self.pick_named(labels, name, "label", "See them all: deckhand labels")
 
     def bad_option(self, a):
         self.ui.usage_die("Unknown option %s" % a, "Run: deckhand %s --help" % self.cmd)
@@ -143,19 +165,27 @@ class Base:
             d.mkdir(parents=True, exist_ok=True)
         except OSError:
             return None
-        return d / ("%s-%s-%s.txt" % (prefix, re.sub(r"[^A-Za-z0-9._-]", "_", name), datetime.now().strftime("%Y%m%d-%H%M%S")))
+        stem = "%s-%s-%s" % (prefix, re.sub(r"[^A-Za-z0-9._-]", "_", name), datetime.now().strftime("%Y%m%d-%H%M%S"))
+        f, n = d / (stem + ".txt"), 2
+        while f.exists():  # two runs in the same second keep both logs
+            f, n = d / ("%s-%d.txt" % (stem, n)), n + 1
+        return f
 
-    def pick(self, q, items, label):
+    def pick(self, q, items, label, usage=None):
+        """A numbered list on stderr and one answer from the terminal. With no terminal: usage=(message, hint)
+        stops with a usage error, else it says to pass the name."""
         u = self.ui
+        if not is_terminal(u.stdin):
+            if usage:
+                u.usage_die(*usage)
+            u.die("Pick needs a terminal.", "Pass the name on the command line.")
         for n, it in enumerate(items, 1):
             u._e("  %s%2d%s  %s" % (u.CYN, n, u.R, label(it)))
-        if not is_terminal(u.stdin):
-            u.die("Pick needs a terminal.", "Pass the name on the command line.")
         u.err.write("%s?%s %s %s[1-%d]%s " % (u.CYN + u.B, u.R, q, u.D, len(items), u.R))
         u.err.flush()
         a = u.stdin.readline().strip()
         if not a.isdigit() or not 1 <= int(a) <= len(items):
-            u.usage_die("No diagnostic picked.", "Run: deckhand diag --help")
+            u.usage_die("Nothing picked.", "Run: deckhand %s --help" % self.cmd)
         return items[int(a) - 1]
 
 

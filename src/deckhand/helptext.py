@@ -249,22 +249,32 @@ def _open(h):
 
 def _run(h):
     sep = h.S["sep"]
+    h.title("deckhand run <host> [name]")
     h.title("deckhand run <host> <file.ps1|file.sh>")
-    h.title("deckhand run <host> --saved \"<script name>\"")
-    h.line("Runs one script on one host through Fleet and prints its output. Windows")
-    h.line("scripts run as SYSTEM. Fleet waits up to about 5 minutes for the result and")
-    h.line("keeps the last 10,000 characters of output.")
+    h.title("deckhand run [<host>] --list")
+    h.line("Runs one script on one host through Fleet and prints its output. The name is")
+    h.line("looked up in your diag folder (%s) and in the host's fleet script" % h.cfg.diag_dir)
+    h.line("library, the same way every deckhand command finds things: the exact name wins,")
+    h.line("else any unique part of it ('disk' finds Get-Disk.ps1). With no name, or a name")
+    h.line("that matches several, you pick from a list. A real file path runs that file.")
+    h.line("Only scripts for the host's platform are offered (.ps1 on Windows, .sh elsewhere).")
+    h.line("Windows scripts run as SYSTEM. Fleet waits up to about 5 minutes for the result")
+    h.line("and keeps the last 10,000 characters of output. diag is another name for run.")
     h.line("")
     h.line("%sIt always shows the host and script and asks y/N first (Enter = no).%s" % (h.YEL, h.R))
     h.line("There is no way to skip that: it runs on someone's PC.")
     h.sec("Options")
-    h.cmd("--saved <name>", "Run a script from the host's fleet library (see: deckhand scripts)")
+    h.cmd("--list", "What it can run: diag folder and fleet library (a host narrows it)")
+    h.cmd("--saved <name>", "Look only in the host's fleet library (see: deckhand scripts)")
     h.cmd("--no-log", "Don't save the output to %s" % h.cfg.log_dir)
     h.sec("Exit codes")
     h.line("0 script exited 0  %s 1 script failed or Fleet refused  %s 4 host did not answer in time" % (sep, sep))
     h.sec("Examples")
-    h.ex("deckhand run PC-0001 ~/deckhand/diag/Get-SetupDiag.ps1")
-    h.ex("deckhand run PC-0001 --saved Get-SetupStatus.ps1")
+    h.ex("deckhand run PC-0001")
+    h.ex("deckhand run PC-0001 disk")
+    h.ex("deckhand run PC-0001 --saved Get-SetupStatus")
+    h.ex("deckhand run PC-0001 ./Fix-Thing.ps1")
+    h.ex("deckhand run --list")
 
 
 def _refetch(h):
@@ -320,16 +330,28 @@ def _install(h):
     h.ex("deckhand install PC-0002 \"Teams Backgrounds\"")
 
 
-def _diag(h):
-    h.title("deckhand diag <host> [name]")
-    h.title("deckhand diag --list")
-    h.line("Runs a diagnostic script from %s on a host (same as run, with the" % h.cfg.diag_dir)
-    h.line("same RUN confirmation). The name is any part of the file name: 'setup'")
-    h.line("matches Get-SetupDiag.ps1. With no name you pick from a list.")
-    h.line("The description comes from the first comment line of each script.")
+def _cancel(h):
+    sep = h.S["sep"]
+    h.title("deckhand cancel <host> [--scripts-only]")
+    h.title("deckhand cancel <host> --list")
+    h.line("Cancels what Fleet has queued for one PC (host page %s Activity %s Upcoming):" % (sep, sep))
+    h.line("scripts, software installs and uninstalls. Use it to clear the way for a")
+    h.line("diagnostic: Fleet runs a PC's scripts one at a time, so a run waits behind")
+    h.line("everything queued, and setup-experience items always go first.")
+    h.line("")
+    h.line("%sIt shows the host and the queue and asks y/N first (Enter = no).%s" % (h.YEL, h.R))
+    h.line("Item #1 may already be on the PC. Fleet cancels it, but if the PC started it,")
+    h.line("it keeps running there until it ends (scripts stop at the script timeout).")
+    h.line("Fleet can't stop a running script. Lock and wipe can't be canceled once due.")
+    h.sec("Options")
+    h.cmd("--scripts-only", "Cancel only scripts; installs stay queued")
+    h.cmd("--list", "Show the queue and cancel nothing")
+    h.cmd("--json", "The queue as Fleet's raw JSON")
+    h.sec("Exit codes")
+    h.line("0 canceled (or nothing queued)  %s 1 something could not be canceled" % sep)
     h.sec("Examples")
-    h.ex("deckhand diag --list")
-    h.ex("deckhand diag PC-0001 setup")
+    h.ex("deckhand cancel PC-0001 --list")
+    h.ex("deckhand cancel PC-0001 --scripts-only")
 
 
 def _scripts(h):
@@ -337,7 +359,7 @@ def _scripts(h):
     h.title("deckhand scripts --host <host> [--json]")
     h.line("Lists the script library of a fleet (default %s). These are the" % h.cfg.default_fleet)
     h.line("scripts the help desk can run from a host's Actions %s Run script, and that" % h.S["menu"])
-    h.line("deckhand run <host> --saved <name> runs.")
+    h.line("deckhand run <host> <name> runs.")
     h.line("With --host: the scripts that host can run, and when each last ran and how.")
     h.sec("Examples")
     h.ex("deckhand scripts --fleet pilot")
@@ -377,7 +399,7 @@ def _ship(h):
 
 
 def _push(h):
-    h.title("deckhand push \"<PR title>\"")
+    h.title("deckhand push \"<PR title>\" [--all-ps]")
     h.line("The changes already in %s (after a fix by hand) to a draft PR:" % _short(h.cfg.repo))
     h.line("pre-flight, review card, [y/N], branch, commit, push, PR. On a branch that already")
     h.line("has unpushed commits it pushes those. Same as: deckhand ship --here \"title\"")
@@ -404,7 +426,7 @@ def _upload(h):
 
 
 def _check(h):
-    h.title("deckhand check [--only structure,components,lint] [--changed-since main]")
+    h.title("deckhand check [--only structure,components,lint] [--changed-since main] [--no-build]")
     h.line("Runs the repo's own check script (the \"check_script\" setting, e.g. ci/check.py)")
     h.line("in %s, passing your options through. Use it when the repo has a" % _short(h.cfg.repo))
     h.line("check its CI also runs, so you see the same result before you push.")

@@ -226,7 +226,7 @@ class FleetRepoCommands:
                      if (fleet_id_of(x) or None) == (fid or None)]
         else:
             items = (self.get(E.scripts(0 if fid is None else fid), "Listing scripts", label="Reading scripts") or {}).get("scripts") or []
-        x = self.pick_by_name(items, name, "%s in %s" % (kind, fname))
+        x = self.pick_named(items, name, "%s in %s" % (kind, fname), "See what differs: deckhand drift")
         if kind == "script":
             body = self.get(E.script_contents(x["id"]), "Reading the script", label="Downloading %s" % x["name"])
             if not isinstance(body, str):
@@ -249,13 +249,3 @@ class FleetRepoCommands:
         keys = REPORT_KEYS if kind == "report" else POLICY_KEYS
         out = {k: x[k] for k in keys if k in x and x[k] not in (None, "", [])}
         return x, to_yaml(out)
-
-    def pick_by_name(self, items, name, what):
-        low = name.lower()
-        exact = [x for x in items if (x.get("name") or "").lower() == low]
-        hits = exact or [x for x in items if low in (x.get("name") or "").lower()]
-        if len(hits) == 1:
-            return hits[0]
-        if not hits:
-            self.ui.die("No %s matches '%s'." % (what, name), "See what differs: deckhand drift")
-        self.ui.die("'%s' matches %d: %s" % (name, len(hits), ", ".join(x.get("name", "?") for x in hits[:8])), "Use the full name.")

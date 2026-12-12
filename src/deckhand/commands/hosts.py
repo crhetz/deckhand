@@ -8,24 +8,16 @@ from pathlib import Path
 
 from .. import browser, config, render
 from .. import endpoints as E
-from ..api import FleetError, host_name
+from ..api import host_name
 
 
 class HostCommands:
     # ======================================================================== host
     def c_host(self, args):
-        ident, js, all_ = "", False, False
-        for a in args:
-            if a == "--json":
-                js = True
-            elif a == "--all":
-                all_ = True
-            elif a.startswith("-"):
-                self.bad_option(a)
-            elif ident:
-                self.ui.usage_die("One host at a time.", "Run: deckhand host --help")
-            else:
-                ident = a
+        opts, pos = self.parse(args)
+        if len(pos) > 1:
+            self.ui.usage_die("One host at a time.", "Run: deckhand host --help")
+        ident, js, all_ = (pos or [""])[0], opts.get("--json"), opts.get("--all")
         if not ident:
             self.ui.usage_die("Which host? Give a hostname or serial number.", "Example: deckhand host PC-0001")
         h = self.resolve(ident)
@@ -44,10 +36,7 @@ class HostCommands:
             return self.label_hosts(label, opts.get("--json"))
         team_name, tid = "", None
         if fleet:
-            try:
-                tid, team_name = self.fleet.find_team(fleet)
-            except FleetError as e:
-                self.fail(e)
+            tid, team_name = self.fleet.find_team(fleet)
         extra, what = [], []
         pol = opts.get("--failing") or opts.get("--passing")
         if opts.get("--failing") and opts.get("--passing"):
@@ -104,22 +93,10 @@ class HostCommands:
     def find_policy(self, name, fleet_id):
         """A policy by name or part of it: the fleet's own and inherited ones (--fleet, else default_fleet), else global."""
         if fleet_id is None and self.cfg.default_fleet:
-            try:
-                fleet_id, _ = self.fleet.find_team(self.cfg.default_fleet)
-            except FleetError as e:
-                self.fail(e)
-        try:
-            ps = self.fleet.fleet_policies(fleet_id, label="Finding policy %s" % name) if fleet_id else \
-                (self.fleet.get(E.policies(None, self.fleet.server_major()), "Reading policies", label="Finding policy %s" % name) or {}).get("policies") or []
-        except FleetError as e:
-            self.fail(e)
-        exact = [p for p in ps if (p.get("name") or "").lower() == name.lower()]
-        hits = exact or [p for p in ps if name.lower() in (p.get("name") or "").lower()]
-        if len(hits) == 1:
-            return hits[0]
-        if not hits:
-            self.ui.die("No policy matches '%s'." % name, "Use part of its name as Fleet shows it.")
-        self.ui.die("'%s' matches %d policies:" % (name, len(hits)), *[p.get("name", "?") for p in hits[:8]])
+            fleet_id, _ = self.fleet.find_team(self.cfg.default_fleet)
+        ps = self.fleet.fleet_policies(fleet_id, label="Finding policy %s" % name) if fleet_id else \
+            (self.fleet.get(E.policies(None, self.fleet.server_major()), "Reading policies", label="Finding policy %s" % name) or {}).get("policies") or []
+        return self.pick_named(ps, name, "policy")
 
     def show_hosts(self, body, limit, what):
         hosts = body.get("hosts") or []
@@ -137,12 +114,15 @@ class HostCommands:
 
     # ======================================================================== open
     def c_open(self, args):
+        opts, pos = self.parse(args, max_pos=1)
         url = self.cfg.fleet_url + "/dashboard"
         shown = None
-        if args and args[0] == "--url":
-            url = self.need_val("--url", args, 0)
-        elif args:
-            h = self.resolve(args[0])
+        if opts.get("--url"):
+            if pos:
+                self.ui.usage_die("Give a host or --url, not both.", "Run: deckhand open --help")
+            url = opts["--url"]
+        elif pos:
+            h = self.resolve(pos[0])
             url, shown = self.cfg.host_url(h["id"]), h["name"]
         try:
             browser.open_url(url, self.cfg.browser)
@@ -155,34 +135,16 @@ class HostCommands:
     # ======================================================================== dex
     def c_dex(self, args):
         from .. import dex
-        fleet_name, logo, out, open_it = self.cfg.default_fleet, self.cfg.logo, "", True
-        i = 0
-        while i < len(args):
-            a = args[i]
-            if a == "--fleet":
-                fleet_name = self.need_val(a, args, i)
-                i += 1
-            elif a == "--logo":
-                logo = self.need_val(a, args, i)
-                i += 1
-            elif a == "--out":
-                out = self.need_val(a, args, i)
-                i += 1
-            elif a == "--no-open":
-                open_it = False
-            else:
-                self.bad_option(a) if a.startswith("-") else self.ui.usage_die("Unexpected '%s'." % a, "Run: deckhand dex --help")
-            i += 1
+        opts, _ = self.parse(args, max_pos=0)
+        fleet_name = opts.get("--fleet") or self.cfg.default_fleet
+        logo, out, open_it = opts.get("--logo", self.cfg.logo), opts.get("--out", ""), not opts.get("--no-open")
         if not fleet_name:
             self.ui.usage_die("Which fleet?", "deckhand dex --fleet <name>, or set \"default_fleet\" in %s" % config.config_path())
-        try:
-            logo_uri = dex.logo_data(logo)
-            team_id, team_name = self.fleet.find_team(fleet_name)
-            folder = Path(self.cfg.cache_dir) / "dex"
-            folder.mkdir(parents=True, exist_ok=True)
-            data = dex.collect(self.fleet, team_id, team_name, logo_uri, folder / ("history-%s.json" % dex.safe_name(team_name)))
-        except FleetError as e:
-            self.fail(e)
+        logo_uri = dex.logo_data(logo)
+        team_id, team_name = self.fleet.find_team(fleet_name)
+        folder = Path(self.cfg.cache_dir) / "dex"
+        folder.mkdir(parents=True, exist_ok=True)
+        data = dex.collect(self.fleet, team_id, team_name, logo_uri, folder / ("history-%s.json" % dex.safe_name(team_name)))
         page = Path(os.path.expanduser(out)) if out else folder / ("%s.html" % dex.safe_name(team_name))
         page.parent.mkdir(parents=True, exist_ok=True)
         page.write_text(dex.render(data), encoding="utf-8")
@@ -203,21 +165,9 @@ class HostCommands:
 
     # ======================================================================== scripts
     def c_scripts(self, args):
-        fleet, js, host, fleet_set = self.cfg.default_fleet, False, "", False
-        i = 0
-        while i < len(args):
-            a = args[i]
-            if a == "--fleet":
-                fleet, fleet_set = self.need_val(a, args, i), True
-                i += 1
-            elif a == "--host":
-                host = self.need_val(a, args, i)
-                i += 1
-            elif a == "--json":
-                js = True
-            else:
-                self.ui.usage_die("Unknown argument %s" % a, "Run: deckhand scripts --help")
-            i += 1
+        opts, _ = self.parse(args, max_pos=0)
+        fleet_set, host, js = "--fleet" in opts, opts.get("--host", ""), opts.get("--json")
+        fleet = opts.get("--fleet") or self.cfg.default_fleet
         if host:
             if fleet_set:
                 self.ui.usage_die("Give --host or --fleet, not both.", "A host's scripts come from its own fleet.")
@@ -232,10 +182,7 @@ class HostCommands:
             return 0
         if not fleet:
             self.ui.usage_die("Which fleet?", "deckhand scripts --fleet <name>, or set \"default_fleet\" in %s" % config.config_path())
-        try:
-            tid, tname = self.fleet.find_team(fleet)
-        except FleetError as e:
-            self.fail(e)
+        tid, tname = self.fleet.find_team(fleet)
         body = self.get(E.scripts(tid), "Listing scripts", label="Loading scripts in %s" % tname)
         if js:
             self.out(json.dumps(body))
@@ -246,16 +193,8 @@ class HostCommands:
 
     # ======================================================================== labels
     def c_labels(self, args):
-        name, all_, js = "", False, False
-        for a in args:
-            if a == "--all":
-                all_ = True
-            elif a == "--json":
-                js = True
-            elif a.startswith("-"):
-                self.bad_option(a)
-            else:
-                name = a if not name else name + " " + a
+        opts, pos = self.parse(args)
+        name, all_, js = " ".join(pos), opts.get("--all"), opts.get("--json")
         if name:
             return self.label_hosts(name, js)
         body = self.get(E.LABELS, "Listing labels", label="Loading labels")
@@ -266,15 +205,8 @@ class HostCommands:
         return 0
 
     def label_hosts(self, name, js):
-        body = self.get(E.LABELS, "Listing labels", label="Finding label %s" % name)
-        labels = body.get("labels") or []
-        want = name.lower()
-        pick = [l for l in labels if (l.get("name") or "").lower() == want] or [l for l in labels if want in (l.get("name") or "").lower()]
-        if not pick:
-            self.ui.die("No label matches '%s'." % name, "See them all: deckhand labels")
-        if len(pick) > 1:
-            self.ui.die("'%s' matches several labels: %s" % (name, ", ".join(sorted(l.get("name", "?") for l in pick))), "Use the full name in quotes.")
-        lid, lname = pick[0]["id"], pick[0]["name"]
+        lab = self.find_label(name)
+        lid, lname = lab["id"], lab["name"]
         body = self.get(E.label_hosts(lid), "Listing hosts in %s" % lname,
                         label="Loading hosts in %s" % lname)
         if js:

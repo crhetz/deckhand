@@ -19,6 +19,14 @@ from . import secrets
 from .config import Config
 
 
+def match_name(items, want, key="name"):
+    """Items whose name is want (any case), else those whose name contains it. One shared rule for
+    every lookup by name (fleets, labels, policies, reports, scripts): exact wins, never a guess."""
+    low = want.strip().lower()
+    exact = [x for x in items if (x.get(key) or "").lower() == low]
+    return exact or [x for x in items if low and low in (x.get(key) or "").lower()]
+
+
 class FleetError(Exception):
     def __init__(self, message, hints=(), status=None, reason=None):
         super().__init__(message)
@@ -196,8 +204,7 @@ class Fleet:
         if want.strip().lower() in ("unassigned", "none", "no-team", "no team"):
             return 0, "Unassigned"
         teams = self.list_fleets(label="Looking up fleet %s" % want)
-        exact = [t for t in teams if t.get("name", "").lower() == want.lower()]
-        hits = exact or [t for t in teams if want.lower() in t.get("name", "").lower()]
+        hits = match_name(teams, want)
         if len(hits) == 1:
             return hits[0]["id"], hits[0]["name"]
         if not hits:

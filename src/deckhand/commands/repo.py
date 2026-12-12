@@ -13,24 +13,11 @@ class RepoCommands:
     # ======================================================================== gitops repo
     def c_ship(self, args):
         from .. import gitops
-        want, title, here, list_, all_ps = "", "", False, False, False
-        for a in args:
-            if a == "--here":
-                here = True
-            elif a in ("--list", "-l"):
-                list_ = True
-            elif a == "--all-ps":
-                all_ps = True
-            elif a.startswith("-"):
-                self.bad_option(a)
-            elif here and not title:
-                title = a
-            elif not want:
-                want = a
-            elif not title:
-                title = a
-            else:
-                self.ui.usage_die("Too many arguments.", "Run: deckhand ship --help")
+        opts, pos = self.parse(args)
+        here, list_, all_ps = opts.get("--here"), opts.get("--list"), opts.get("--all-ps")
+        if len(pos) > (1 if here else 2):
+            self.ui.usage_die("Too many arguments.", "Run: deckhand ship --help")
+        want, title = ("", pos[0] if pos else "") if here else (pos + ["", ""])[:2]
         if list_:
             return gitops.list_ready(self)
         if here:
@@ -39,36 +26,31 @@ class RepoCommands:
 
     def c_push(self, args):
         from .. import gitops
-        all_ps = "--all-ps" in args
-        rest = [a for a in args if a != "--all-ps"]
-        for a in rest:
-            if a.startswith("-"):
-                self.bad_option(a)
+        opts, rest = self.parse(args)
+        all_ps = opts.get("--all-ps")
         if len(rest) > 1:
             self.ui.usage_die("Put the title in quotes.", "deckhand push \"Fix label description\"")
         return gitops.push(self, rest[0] if rest else "", all_ps)
 
     def c_preflight(self, args):
         from .. import gitops
-        for a in args:
-            if a != "--all-ps":
-                self.bad_option(a)
+        opts, _ = self.parse(args, max_pos=0)
         repo = Path(self.cfg.repo)
         if not (repo / ".git").exists():
             self.ui.die("%s is not a git clone." % repo)
-        return 0 if gitops.preflight(self, repo, "--all-ps" in args) else 1
+        return 0 if gitops.preflight(self, repo, opts.get("--all-ps")) else 1
 
     def c_sync(self, args):
         from .. import gitops
-        if args:
-            self.ui.usage_die("deckhand sync takes no arguments.", "Run: deckhand sync --help")
+        self.parse(args, max_pos=0)
         return gitops.sync(self)
 
     def c_upload(self, args):
         from .. import upload
-        if len(args) != 1 or args[0].startswith("-"):
+        _, pos = self.parse(args)
+        if len(pos) != 1:
             self.ui.usage_die("Which installer file?", "deckhand upload ~/Downloads/App-1.2.3.msi")
-        return upload.upload(self, args[0])
+        return upload.upload(self, pos[0])
 
     def c_check(self, args):
         if not self.cfg.check_script:
@@ -80,12 +62,8 @@ class RepoCommands:
 
     def c_tidy(self, args):
         from .. import tidy
-        apply = False
-        for a in args:
-            if a == "--apply":
-                apply = True
-            else:
-                self.ui.usage_die("Unknown argument %s" % a, "deckhand tidy [--apply]")
+        opts, _ = self.parse(args, max_pos=0)
+        apply = opts.get("--apply")
         root = os.environ.get("DECKHAND_ROOT", str(Path(self.cfg.repo).parent))
         rc, plan = tidy.report(root, Path(self.cfg.repo).name)
         if not apply:

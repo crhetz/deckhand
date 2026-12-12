@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.3.1 (2026-12-11)
+- New `deckhand cancel <host>`: shows what Fleet has queued for a PC (scripts, installs, uninstalls), asks y/N, then cancels it, last item first so Fleet doesn't hand the next one to the PC mid-way. `--scripts-only` leaves installs queued, `--list` only shows the queue. It says plainly which items could not be canceled, and that the first item may already be running on the PC (Fleet can't stop a script that has started). Checks the queue again at the end.
+- `deckhand run <host> [name]` is now the one way to run a script, and works like `diag`, `install` and `ask`: the name is looked up in the diag folder and the host's fleet library with the shared name rule (exact wins, else a unique part). No name, or several matches, gives a pick list (only scripts for the host's platform); a real file path still runs that file. `run --list` (or `-l`) shows both sources, for one host or without one. `--saved` keeps to the fleet library and now takes part of a name too.
+- `deckhand diag` is now another name for `run`, so everything typed before still works, and `--no-log` now works for diagnostics too.
+- Two runs in the same second no longer overwrite each other's log.
+- Every command now reads its options from the one command list (registry.py), so options, help and tab completion can't drift apart. `ship --list` / `-l` and `--all-ps` (ship, push) are now in help and completion; a test checks that every command's help names each of its options.
+- One rule for finding things by name everywhere (fleets, labels, policies, reports, scripts): the exact name wins, else a unique part of it; several matches are listed, never guessed. `ask --report` now takes part of a report's name like the other commands.
+- `ask --label` / `--report`: when no PC sends rows back, it says so (exit 4) instead of printing nothing.
+- `help <alias>` works (`deckhand help sw`).
+- Inside: the command modules no longer wrap Fleet errors themselves (the command runner already shows them with their hints): about 150 fewer lines.
+
 ## 2.3.0 (2026-12-08)
 - New `deckhand ask <host> <question>`: asks a PC right now with a live query and shows the answer. Saved questions have plain names (uptime, os, disk, users, network, top-memory, stopped-services, reboot-pending, updates, bitlocker, local-admins, startup) and pick the right SQL for Windows or macOS; anything starting with SELECT is sent as is. `--label` asks every online PC in a label (at most 50), `--report` runs a saved Fleet report, `--list` shows the questions. Teams add their own in `questions_file` (new setting, also in team files).
 - New `deckhand software <app>`: versions in use and how many PCs run each; `--hosts` lists the PCs, `--missing` lists PCs on the app's platform without it, `--vulnerable` keeps only versions with known CVEs. Also `deckhand sw`.

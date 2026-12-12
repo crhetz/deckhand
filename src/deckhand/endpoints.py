@@ -125,6 +125,11 @@ def host_upcoming_activities(host_id, per_page=50):
     return BASE + "/hosts/%s/activities/upcoming?per_page=%d" % (host_id, per_page)
 
 
+def host_upcoming_activity(host_id, execution_id):
+    """DELETE cancels one queued item (204); 404 = no longer queued; 400 = a lock/wipe about to run."""
+    return BASE + "/hosts/%s/activities/upcoming/%s" % (host_id, execution_id)
+
+
 def host_live_query(host_id):
     """Ad hoc live query on one host (POST {"query": sql}); Fleet waits for the answer."""
     return BASE + "/hosts/%s/query" % host_id

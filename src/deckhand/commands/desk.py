@@ -5,33 +5,18 @@ import sys
 import threading
 
 from .. import browser, support
-from ..api import FleetError
 
 
 class DeskCommands:
     def c_serve(self, args):
-        port, open_it, check, idle = 0, True, False, True
-        i = 0
-        while i < len(args):
-            a = args[i]
-            if a == "--port":
-                v = self.need_val(a, args, i)
-                if not v.isdigit() or not 1024 <= int(v) <= 65535:
-                    self.ui.usage_die("--port takes a number from 1024 to 65535.", "Run: deckhand serve --help")
-                port = int(v)
-                i += 1
-            elif a == "--no-open":
-                open_it = False
-            elif a == "--keep":
-                idle = False
-            elif a == "--check":
-                check = True
-            elif a == "--example":
-                sys.stdout.write(support.EXAMPLE.read_text(encoding="utf-8"))
-                return 0
-            else:
-                self.bad_option(a) if a.startswith("-") else self.ui.usage_die("Unexpected '%s'." % a, "Run: deckhand serve --help")
-            i += 1
+        opts, _ = self.parse(args, max_pos=0)
+        if opts.get("--example"):
+            sys.stdout.write(support.EXAMPLE.read_text(encoding="utf-8"))
+            return 0
+        port = int(opts.get("--port") or 0)
+        if opts.get("--port") and not 1024 <= port <= 65535:
+            self.ui.usage_die("--port takes a number from 1024 to 65535.", "Run: deckhand serve --help")
+        open_it, check, idle = not opts.get("--no-open"), opts.get("--check"), not opts.get("--keep")
         u = self.ui
         try:
             sup = support.load(self.cfg.support_file)
@@ -40,15 +25,9 @@ class DeskCommands:
         if check:
             return self._serve_check(sup)
         from .. import dex, serve
-        try:
-            logo = dex.logo_data(self.cfg.logo)
-        except FleetError as e:
-            self.fail(e)
+        logo = dex.logo_data(self.cfg.logo)
         desk = serve.Desk(self.fleet, sup, logo=logo, color=self.cfg.team_color, team_name=self.cfg.team_name, log_dir=self.cfg.log_dir)
-        try:
-            me = desk.whoami()
-        except FleetError as e:
-            self.fail(e)
+        me = desk.whoami()
         tier = support.best_role(me)
         if tier < 0:
             u.die("Your Fleet user has no observer, technician or admin role, so the support desk has nothing to show.",
