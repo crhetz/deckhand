@@ -127,8 +127,7 @@ class Base:
             self.ui.die("Fleet's answer for %s was not what deckhand expected." % ident, "Run with -v and check %s" % self.cfg.fleet_url)
         if note:
             self.ui.info(note)
-        self.host = {"json": h, "id": h["id"], "name": host_name(h), "team_id": render.team_id(h), "team": render.team_name(h),
-                     "status": h.get("status") or "-", "platform": h.get("platform") or "-"}
+        self.host = host_info(h)
         self.cache_hosts([self.host["name"]])
         return self.host
 
@@ -187,6 +186,12 @@ class Base:
         if not a.isdigit() or not 1 <= int(a) <= len(items):
             u.usage_die("Nothing picked.", "Run: deckhand %s --help" % self.cmd)
         return items[int(a) - 1]
+
+
+def host_info(h):
+    """The host dict commands work with, from Fleet's host JSON (a host page or a list row)."""
+    return {"json": h, "id": h["id"], "name": host_name(h), "team_id": render.team_id(h), "team": render.team_name(h),
+            "status": h.get("status") or "-", "platform": h.get("platform") or "-"}
 
 
 def _cols():

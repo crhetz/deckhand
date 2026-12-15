@@ -257,7 +257,10 @@ class CommandTests(unittest.TestCase):
     def test_run_usage(self):
         self.assertEqual(self.deckhand("run")[0], 2)
         self.assertEqual(self.deckhand("run", "PC-0001")[0], 2)
-        self.assertEqual(self.deckhand("run", "PC-0001", "a.ps1", "--saved", "x")[0], 2)
+        self.assertEqual(self.deckhand("run", "PC-0001", "--list", "x")[0], 2)
+        self.assertEqual(self.deckhand("run", "PC-0001", "PC-0003", "--list")[0], 2)
+        self.assertEqual(self.deckhand("run", "PC-0001", "x.ps1", "--online-only")[0], 2)
+        self.assertEqual(self.deckhand("run", "PC-0001,PC-0003", "x.ps1", "--parallel", "0")[0], 2)
 
     def test_run_saved_script_and_failures(self):
         self.fake.routes[("POST", "/api/v1/fleet/scripts/run/sync")] = (200, {"output": "nope\n", "exit_code": 3})

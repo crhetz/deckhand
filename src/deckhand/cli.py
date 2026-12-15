@@ -26,12 +26,13 @@ from .commands.hosts import HostCommands
 from .commands.lookups import LookupCommands
 from .commands.questions import QuestionCommands
 from .commands.repo import RepoCommands
+from .commands.run import RunCommands
 from .ui import UI, Abort
 
 __all__ = ["App", "main", "COMMANDS", "ALIASES"]
 
 
-class App(HostCommands, ActionCommands, CancelCommands, DeskCommands, QuestionCommands, LookupCommands, RepoCommands, FleetRepoCommands, AdminCommands, Base):
+class App(HostCommands, RunCommands, ActionCommands, CancelCommands, DeskCommands, QuestionCommands, LookupCommands, RepoCommands, FleetRepoCommands, AdminCommands, Base):
     """One deckhand run: settings, terminal, Fleet connection, and every c_<command>."""
 
 

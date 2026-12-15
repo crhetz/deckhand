@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.4.0 (2026-12-14)
+- `deckhand run` takes several hosts: `run A B C disk`, `run A,B disk` (or `run A,B` to pick the script), `--label <name>` for every host in a label, and `--hosts-file <file>` (one name or serial per line, `#` comments). They combine, and a host named twice runs once.
+- Every host is found before anything runs: an unclear name stops the run, Windows and Mac/Linux hosts can't be mixed, a library script must be in every host's fleet (the hosts that lack it are named), the 10,000-character limit still applies, and at most 50 hosts go in one run.
+- One card lists the hosts (offline ones are flagged) and one y/N covers them all. Up to 8 run at once (`--parallel`, at most 20); `--online-only` leaves offline hosts out and says which.
+- Each host's output prints as it finishes, with its own log in the log folder, then a summary table: host, result, time, log. A host that fails or that Fleet refuses is shown in red and in the summary; nothing is skipped quietly. Exit 0 only when every host exited 0; 4 when the only problem was hosts that didn't answer in time; else 1. Ctrl+C names the hosts still running and the ones never sent.
+- With `--saved`, every other word is a host.
+- Inside: `run` moved out of actions.py into its own module, commands/run.py (RunCommands).
+
 ## 2.3.1 (2026-12-11)
 - New `deckhand cancel <host>`: shows what Fleet has queued for a PC (scripts, installs, uninstalls), asks y/N, then cancels it, last item first so Fleet doesn't hand the next one to the PC mid-way. `--scripts-only` leaves installs queued, `--list` only shows the queue. It says plainly which items could not be canceled, and that the first item may already be running on the PC (Fleet can't stop a script that has started). Checks the queue again at the end.
 - `deckhand run <host> [name]` is now the one way to run a script, and works like `diag`, `install` and `ask`: the name is looked up in the diag folder and the host's fleet library with the shared name rule (exact wins, else a unique part). No name, or several matches, gives a pick list (only scripts for the host's platform); a real file path still runs that file. `run --list` (or `-l`) shows both sources, for one host or without one. `--saved` keeps to the fleet library and now takes part of a name too.
