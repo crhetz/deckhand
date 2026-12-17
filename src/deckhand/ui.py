@@ -8,11 +8,15 @@ only if Windows refuses, which is reported with -v.
 """
 from __future__ import annotations
 
+import re as _re
+import shutil
 import os
 import sys
 import threading
 import time
 
+
+_ANSI = _re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 class Abort(SystemExit):
     """Raised by die(): carries the exit code. Message is already printed."""
@@ -171,7 +175,15 @@ class UI:
                 el = int(time.time() - start)
                 f = self.frames[i % len(self.frames)]
                 tail = " %s%s%s" % (self.D, duration(el), self.R) if el >= 2 else ""
-                self.err.write("\r\033[K%s%s%s %s%s" % (self.CYN, f, self.R, label, tail))
+                text = label
+                # One terminal line only: a line wider than the window wraps, \r then returns to the
+                # wrapped part and every frame prints a new line (spinner spam). Cut the label to fit.
+                cols = shutil.get_terminal_size((80, 20)).columns
+                room = cols - 3 - (len(duration(el)) + 1 if tail else 0) - 1
+                plain = _ANSI.sub("", label)
+                if len(plain) > room:
+                    text = plain[:max(room - 1, 10)] + "\u2026"
+                self.err.write("\r\033[K%s%s%s %s%s" % (self.CYN, f, self.R, text, tail))
                 self.err.flush()
 
         t = threading.Thread(target=run, daemon=True)
