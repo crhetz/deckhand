@@ -170,12 +170,15 @@ def _finish(app, git, base, title, body, all_ps, retry, staged=False):
     u = app.ui
     repo = git.repo
     u.header("%sPre-flight" % ("3/4 " if staged else ""))
-    if not preflight(app, repo, all_ps):
+    notes = []
+    if not preflight(app, repo, all_ps, notes):
         if staged:
             _set_aside(app, git, "failed pre-flight")
             u.die("Nothing was committed or pushed.", "Fix the staging folder, then run: %s" % retry)
         u.die("Nothing was committed or pushed. The changes are still in the clone.", "Fix them, then run: %s" % retry)
 
+    if notes:
+        body = (body.rstrip() + "\n\n" + "\n".join(notes)).strip()
     name, email = git("config", "user.name", check=False).stdout.strip(), git("config", "user.email", check=False).stdout.strip()
     if not name or not email:
         u.die("Git does not know your name and email yet.",
@@ -194,6 +197,8 @@ def _finish(app, git, base, title, body, all_ps, retry, staged=False):
     u.kv("Branch", "%s %s new, from %s" % (branch, u.S["sep"], base) if new_branch else "%s (adding to it)" % branch)
     u.kv("Repo", "%s, draft PR into %s" % (slug, base))
     u.kv("As", "%s <%s>" % (name, email))
+    if notes:
+        u.kv("Dry run", "NOT finished here (upstream download error); the PR body says so and its check runs it again")
     u.kv("Full diff", str(patch))
     if stat:
         for line in stat.splitlines():

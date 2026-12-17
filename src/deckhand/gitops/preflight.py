@@ -6,14 +6,17 @@ import shutil
 import sys
 from pathlib import Path
 
+from . import upstream
 from .fleetctl import dry_run
 from .gitio import Git, stream
+from ..ui import is_terminal
 
 
 # ============================================================================ pre-flight
-def preflight(app, repo: Path, all_ps=False):
+def preflight(app, repo: Path, all_ps=False, notes=None):
     """Repo checks, the repo's check_script (or PowerShell lint), fleetctl dry-run. Returns True when nothing
-    FAILED. A check that cannot run is SKIPPED with what to install, never counted as a pass."""
+    FAILED. A check that cannot run is SKIPPED with what to install, never counted as a pass.
+    notes (a list) gets a line for the PR body when the person chose to go on past an upstream download error."""
     u = app.ui
     res = {}
     u.header("Pre-flight 1/3: repo checks")
@@ -37,8 +40,10 @@ def preflight(app, repo: Path, all_ps=False):
         res["repo check / lint"] = ps_lint(app, repo, git, base, all_ps)
 
     u.header("Pre-flight 3/3: fleetctl gitops --dry-run")
-    rc = dry_run(app, repo)
+    rc, log = dry_run(app, repo)
     res["fleetctl dry-run"] = {0: "PASSED", 3: "SKIPPED (no Fleet API token: deckhand login)"}.get(rc, "FAILED")
+    if rc == 1 and log is not None and not any("FAILED" in v for k, v in res.items() if k != "fleetctl dry-run"):
+        res["fleetctl dry-run"] = upstream_outage(app, git, base, log, notes)
 
     u.header("Pre-flight summary")
     for k, v in res.items():
@@ -47,6 +52,49 @@ def preflight(app, repo: Path, all_ps=False):
     if not ok:
         u.error("Pre-flight FAILED. Fix the errors above, then run it again.")
     return ok
+
+
+def upstream_outage(app, git, base, log: Path, notes=None):
+    """The dry run failed. When the only error is one package download that hit a network error
+    (the vendor's server, not the change), say so, probe that one URL and ask y/N to go on.
+    Returns the summary value: FAILED unless the person says yes."""
+    u = app.ui
+    failure = upstream.classify(log.read_text(encoding="utf-8", errors="replace"))
+    if failure is None:
+        return "FAILED"
+    changed = git("diff", base)
+    new = {}
+    for f in git("ls-files", "--others", "--exclude-standard").splitlines():
+        try:
+            new[f] = (git.repo / f).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            pass
+    u.header("The dry run stopped at a download from the vendor's server")
+    u.kv("Package", failure.package)
+    u.kv("URL", failure.url)
+    u.kv("Error", failure.cause)
+    ours = upstream.mentioned_in_change(changed, new, failure)
+    if ours:
+        u.error("This change touches %s (%s), so this can't be called an upstream problem. It stays FAILED."
+                % (failure.package, ", ".join(ours)))
+        return "FAILED"
+    u.warn("Upstream download failed, not your change: nothing in this change mentions %s." % failure.package)
+    now = u.spin("Trying %s once more" % failure.url, upstream.probe, failure.url)
+    u.kv("Right now", now)
+    u.warn("fleetctl stops at the first error, so the rest of the dry run after %s was NOT checked here." % failure.package)
+    u.hint("The PR's own dry-run check runs it again on GitHub; it must pass before you merge.")
+    if now.startswith("answers"):
+        u.hint("The server answers again: say N and run the same command to get a full dry run.")
+    if not is_terminal(u.stdin):
+        u.error("No terminal to ask on, so this stays FAILED.")
+        return "FAILED"
+    if not u.confirm("Go on without a full local dry run?"):
+        return "FAILED"
+    if notes is not None:
+        notes.append("Local pre-flight: the fleetctl dry run stopped at an upstream download error, not this change "
+                     "(%s, %s: %s), and was not finished locally. This PR's dry-run check is the full test."
+                     % (failure.package, failure.url, failure.cause))
+    return "SKIPPED past an upstream download error (%s); the rest was not dry-run here" % failure.package
 
 
 def ps_lint(app, repo, git, base, all_ps):

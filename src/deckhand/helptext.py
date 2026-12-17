@@ -426,6 +426,8 @@ def _preflight(h):
     h.line("The checks ship runs, by themselves: YAML, path refs, label lengths, secrets,")
     h.line("your check_script (or PowerShell lint), fleetctl gitops --dry-run with the server's")
     h.line("fleetctl version. Changes nothing in Fleet: the dry-run cannot apply.")
+    h.line("When the dry run fails only on one package download from the vendor's server")
+    h.line("(network error, and the change doesn't touch it), it says so and asks y/N to go on.")
 
 
 def _sync(h):

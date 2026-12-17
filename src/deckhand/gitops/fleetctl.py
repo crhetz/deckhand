@@ -100,12 +100,13 @@ def get_fleetctl(app, ver):
 
 
 def dry_run(app, repo: Path):
-    """0 passed, 1 failed, 3 skipped (no token). Always --dry-run: this cannot apply anything."""
+    """(rc, log): rc 0 passed, 1 failed, 3 skipped (no token); log is the full output file, or None
+    when fleetctl never ran. Always --dry-run: this cannot apply anything."""
     u = app.ui
     tok, src = secrets.load_token()
     if not tok:
         u.check("skip", "fleetctl dry-run", "no Fleet API token: run deckhand login")
-        return 3
+        return 3, None
     u.info("Token: %s" % src)
     try:
         ver = (app.fleet.get(E.VERSION, "Reading Fleet's version", label="Asking Fleet for its version") or {}).get("version") or ""
@@ -115,7 +116,7 @@ def dry_run(app, repo: Path):
         exe = get_fleetctl(app, ver)
     except FleetError as e:
         u.error(str(e), *e.hints)
-        return 1
+        return 1, None
     if app.cfg.fleetctl:
         u.info("fleetctl from the fleetctl setting: %s (the server is %s; they should match)" % (exe, ver))
     else:
@@ -129,7 +130,7 @@ def dry_run(app, repo: Path):
                 names.update((step.get("env") or {}).keys())
     except (OSError, yaml.YAMLError, AttributeError) as e:
         u.error("Could not read env: from %s: %s" % (wf, e))
-        return 1
+        return 1, None
     env = dict(os.environ, FLEET_URL=app.cfg.fleet_url)
     held = []
     for n in sorted(names - {"FLEET_URL", "FLEET_API_TOKEN"}):
@@ -160,6 +161,6 @@ def dry_run(app, repo: Path):
         u.dim("    " + line)
     if rc == 0:
         u.ok("fleetctl dry-run PASSED  %s(full output: %s)%s" % (u.D, log, u.R))
-        return 0
+        return 0, log
     u.error("fleetctl dry-run FAILED (full output: %s)" % log)
-    return 1
+    return 1, log

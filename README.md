@@ -192,7 +192,7 @@ deckhand push "Title"    # the changes already in your clone
 `ship` runs these steps in order:
 1. Gets a fresh main.
 2. Applies the staging folder.
-3. Runs pre-flight: YAML, path refs, label lengths, secrets, your `check_script` or PowerShell lint, and `fleetctl gitops --dry-run`. fleetctl matches the server version and is checksum-verified.
+3. Runs pre-flight: YAML, path refs, label lengths, secrets, your `check_script` or PowerShell lint, and `fleetctl gitops --dry-run`. fleetctl matches the server version and is checksum-verified. If the dry run fails only because one software package could not be downloaded from the vendor's server (EOF, timeout, connection reset, 5xx), and your change doesn't mention that package, pre-flight says "Upstream download failed, not your change", names the package and URL, tries the URL once more, and asks `[y/N]` to go on. Yes marks the dry run SKIPPED (never passed) and adds a note to the PR body; the PR's own dry-run check still runs. Any other error, an HTTP 404, or a package your change touches still stops the ship.
 4. Shows one review card and asks `[y/N]`.
 5. Creates the branch, commits, pushes and opens a draft PR. It uses `gh` if it's signed in; otherwise it opens GitHub's new-PR page in your browser.
 6. Goes back to main and lists what else is ready.

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.4.2 (2026-12-17)
+- Pre-flight no longer blocks a ship on someone else's outage. When `fleetctl gitops --dry-run` fails only because one software package could not be downloaded from the vendor's server (EOF, timeout, connection reset or refused, DNS, 5xx or 429), and every other check passed, it says "Upstream download failed, not your change", shows the package, URL and error, tries that one URL again (one ranged GET) and asks y/N to go on.
+- Yes marks the dry run SKIPPED (shown in the summary and on the review card, never counted as passed) and adds a note to the PR body. The PR's own dry-run check runs again on GitHub.
+- It still stops when: there is any other error, a second failed download, an HTTP 404/403, the change itself mentions that package or URL, or there is no terminal to ask on.
+- Inside: new gitops/upstream.py (classify the output, check the change, probe the URL); `dry_run` now returns its log path too.
+
 ## 2.4.0 (2026-12-14)
 - `deckhand run` takes several hosts: `run A B C disk`, `run A,B disk` (or `run A,B` to pick the script), `--label <name>` for every host in a label, and `--hosts-file <file>` (one name or serial per line, `#` comments). They combine, and a host named twice runs once.
 - Every host is found before anything runs: an unclear name stops the run, Windows and Mac/Linux hosts can't be mixed, a library script must be in every host's fleet (the hosts that lack it are named), the 10,000-character limit still applies, and at most 50 hosts go in one run.

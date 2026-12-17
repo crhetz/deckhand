@@ -183,6 +183,50 @@ class GitopsTests(unittest.TestCase):
         self.assertIn("dry-run error: bad thing", out)
         self.assertEqual(self.remote_branches(), ["main"])
 
+    @unittest.skipUnless(POSIX, "needs a pty")
+    def test_upstream_download_error_say_yes_ships(self):
+        self.stage("staging-x", {"title": "X"}, {"platforms/x.ps1": "x\n"})
+        rc, out = self.run_cli(["ship", "staging-x"], answer="y|y", extra={"FAIL_DOWNLOAD": "EOF"})
+        self.assertEqual(rc, 0, out)
+        self.assertIn("Upstream download failed, not your change", out)
+        self.assertIn("http://127.0.0.1:9/Tool-1.0-x64.msi", out)
+        self.assertIn("still failing", out)
+        self.assertIn("was NOT checked here", out)
+        self.assertIn("SKIPPED past an upstream download error (Tool)", out)
+        self.assertNotIn("Pre-flight FAILED", out)
+        self.assertEqual(len([b for b in self.remote_branches() if b != "main"]), 1, out)
+
+    @unittest.skipUnless(POSIX, "needs a pty")
+    def test_upstream_download_error_say_no_stops(self):
+        self.stage("staging-x", {"title": "X"}, {"platforms/x.ps1": "x\n"})
+        rc, out = self.run_cli(["ship", "staging-x"], answer="n", extra={"FAIL_DOWNLOAD": "EOF"})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("Upstream download failed, not your change", out)
+        self.assertIn("Pre-flight FAILED", out)
+        self.assertEqual(self.remote_branches(), ["main"])
+
+    def test_upstream_download_error_without_terminal_stops(self):
+        self.stage("staging-x", {"title": "X"}, {"platforms/x.ps1": "x\n"})
+        rc, out = self.run_cli(["ship", "staging-x"], extra={"FAIL_DOWNLOAD": "EOF"})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("No terminal to ask on, so this stays FAILED", out)
+        self.assertEqual(self.remote_branches(), ["main"])
+
+    def test_upstream_error_on_a_package_the_change_touches_stops(self):
+        self.stage("staging-x", {"title": "X"}, {"fleets/tool.yml": "- name: Tool\n"})
+        rc, out = self.run_cli(["ship", "staging-x"], extra={"FAIL_DOWNLOAD": "EOF"})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("This change touches Tool (fleets/tool.yml)", out)
+        self.assertNotIn("not your change", out)
+        self.assertEqual(self.remote_branches(), ["main"])
+
+    def test_http_404_is_not_treated_as_upstream(self):
+        self.stage("staging-x", {"title": "X"}, {"platforms/x.ps1": "x\n"})
+        rc, out = self.run_cli(["ship", "staging-x"], extra={"FAIL_DOWNLOAD": "unexpected status code: 404 Not Found"})
+        self.assertEqual(rc, 1, out)
+        self.assertNotIn("not your change", out)
+        self.assertIn("fleetctl dry-run FAILED", out)
+
     def test_missing_fleetctl_setting_stops(self):
         self.stage("staging-x", {"title": "X"}, {"platforms/x.ps1": "x\n"})
         rc, out = self.run_cli(["ship", "staging-x"], extra={"DECKHAND_FLEETCTL": str(self.tmp / "no-such-fleetctl")})
