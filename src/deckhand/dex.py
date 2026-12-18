@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import endpoints as E
+from .render import user_of as _render_user_of
 from .api import Fleet, FleetError, renamed
 
 PKG = Path(__file__).resolve().parent
@@ -67,10 +68,8 @@ def minutes_since(iso, now):
 
 
 def user_of(h):
-    for m in h.get("device_mapping") or []:
-        if m.get("email"):
-            return m["email"].split("@")[0]
-    return ""
+    """The short user name (before @) of render.user_of: IdP user first, like every other screen."""
+    return _render_user_of(h).split("@")[0]
 
 
 def build_hosts(rows, hosts, now):

@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.5.1 (2026-12-18)
+### run picks the right script first time
+- A script name now picks one script whenever the name allows it, instead of asking. Strongest rule first: the exact file name (with or without .ps1/.sh; case, spaces, - and _ ignored); the main script (the name with only a verb in front and nothing after it but "Diag", so `setuprecorder` runs `Get-...SetupRecorderDiag.ps1`, not `...SetupRecorderStop.ps1`); the only read-only match; the script picked from the list the last time the same name matched several (kept in `<cache_dir>/run-picks.json`).
+- When it picks, one line says which and why, names the other matches, and shows the shortest name that runs another one. The card and `[y/N]` still show as before.
+- When it can't tell, the list puts main and read-only scripts first, shows the Kind (read-only / changes PC), and Enter picks 1. A name that matches nothing suggests close names (typos).
+- Inside: the rules are in scriptmatch.py (pure, tested alone); `pick()` takes a default.
+
+### The IdP user on every screen with host data
+- 2.5.0 showed the IdP user in `hosts`, `host` and the tui. Now the card before `run`, `install` and `cancel` shows it too (after the host name), and so do `software --hosts`/`--missing`, the DEX page and the support desk search and glance. Before, these used their own older rule (first mapped email, which can be a personal Chrome profile).
+- Every host list and host search asks Fleet for the IdP user (`populate_end_users`), so the list shown when a host name matches several has it too.
+- Inside: the three old copies (dex.user_of, questions._user, the support desk's) now call render.user_of: one rule.
+
 ## 2.5.0 (2026-12-18)
 One release for three changes that were staged but never released (2.4.1, 2.4.3, 2.4.4), plus the IdP user in the hosts list.
 

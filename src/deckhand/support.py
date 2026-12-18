@@ -30,6 +30,7 @@ from pathlib import Path
 import yaml
 
 from . import endpoints as E
+from . import render
 from .api import Fleet, FleetError, fleet_id_of, fleet_name_of, host_name, os_text, renamed
 
 TIERS = ["help-desk", "it-support", "engineer"]
@@ -256,10 +257,11 @@ def _builtin(ar, h, mapping, now):
         facts = [["Last restart", (h.get("last_restarted_at") or "?")[:16].replace("T", " ")], ["Uptime", "%.1f days" % days]]
         return s, val, "Restarted %s" % ago(h.get("last_restarted_at"), now) if h.get("last_restarted_at") else "", facts
     if b == "user":
-        emails = [m.get("email") for m in mapping if m.get("email")]
-        if not emails:
+        u = _user(h, mapping)
+        if not u:
             return "ok", "No user", "Fleet has no signed-in user for this PC", []
-        return "ok", emails[0].split("@")[0], emails[0], [["User", e] for e in emails[:3]]
+        emails = [m.get("email") for m in mapping if m.get("email") and m.get("email") != u]
+        return "ok", u.split("@")[0], u, [["User", e] for e in ([u] + emails)[:3]]
     if b == "encryption":
         on = h.get("disk_encryption_enabled")
         if on is None:
@@ -322,7 +324,7 @@ def glance(sup, h, mapping, tier, now=None) -> dict:
         "host": {"id": h["id"], "name": host_name(h), "serial": h.get("hardware_serial") or "", "model": h.get("hardware_model") or "",
                  "os": os_text(h), "platform": h.get("platform") or "", "online": h.get("status") == "online",
                  "status": h.get("status") or "", "seen": ago(h.get("seen_time"), now), "team": fleet_name_of(h),
-                 "team_id": fleet_id_of(h), "user": next((m.get("email") for m in mapping if m.get("email")), "")},
+                 "team_id": fleet_id_of(h), "user": _user(h, mapping)},
         "fresh": ago(h.get("detail_updated_at"), now),
         "tier": tier, "tier_name": TIER_NAMES[TIERS[tier]] if tier >= 0 else "No access",
         "areas": areas, "issues": issues,
@@ -532,3 +534,8 @@ class Jobs:
             self._set(j, state="failed", via="Package: " + name, lines=[["bad", "%s failed to install" % name], ["info", "See the host's activity in Fleet for the install output."]])
         else:
             self._set(j, state="failed", via="Package: " + name, lines=[["warn", "Still not finished after %d minutes. Check the host in Fleet." % (self.max_s // 60)]])
+
+
+def _user(h, mapping):
+    """render.user_of for a host page plus its separately loaded device mapping."""
+    return render.user_of({"end_users": h.get("end_users"), "device_mapping": mapping or h.get("device_mapping")})

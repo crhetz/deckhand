@@ -112,7 +112,7 @@ class RunManyTests(unittest.TestCase):
         rc, _, err = self.deckhand("run", "PC-0001,PC-0004", "--saved", "fix", answers=["y"])
         self.assertEqual(rc, 1)
         self.assertIn("Missing for: PC-0004 (Main)", err)
-        self.fake.routes[("GET", H + "?query=pc&per_page=20")] = (200, {"hosts": [PC, OFF]})
+        self.fake.routes[("GET", H + "?query=pc&per_page=20&device_mapping=true&populate_end_users=true")] = (200, {"hosts": [PC, OFF]})
         rc, _, err = self.deckhand("run", "PC-0001,pc", f, answers=["y"])   # an unclear host stops everything
         self.assertEqual(rc, 1)
         self.assertIn("2 hosts match it", err)

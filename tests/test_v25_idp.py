@@ -36,7 +36,8 @@ class HostsCommandTests(unittest.TestCase):
 
     def test_path_asks_for_end_users(self):
         self.assertIn("&populate_end_users=true", E.hosts(50, end_users=True))
-        self.assertNotIn("populate_end_users", E.hosts(50))
+        self.assertIn("populate_end_users", E.hosts(50))   # every host list asks for it now (2.5.1)
+        self.assertNotIn("populate_end_users", E.hosts(50, end_users=False))
 
     def test_hosts_list_and_csv_show_idp_user_and_name(self):
         pc = dict(PC, end_users=[END_USER], device_mapping=[CHROME])

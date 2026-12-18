@@ -61,7 +61,7 @@ def host_by_identifier(ident, major):
 
 
 def hosts(per_page, query=None, fleet_id=None, status=None, order_key=None, device_mapping=True, extra=None, page=None,
-          end_users=False):
+          end_users=True):
     """List hosts. extra = more Fleet filters as (name, value) pairs, e.g. [("policy_id", 5)].
     end_users adds each host's IdP user (end_users[]; Fleet 4.96+, older Fleet ignores it)."""
     path = BASE + "/hosts?per_page=%s" % per_page
@@ -94,7 +94,7 @@ def hosts_count(fleet_id=None, extra=None):
 
 
 def host_search(query, per_page=20):
-    return BASE + "/hosts?query=%s&per_page=%d" % (quote(query), per_page)
+    return BASE + "/hosts?query=%s&per_page=%d&device_mapping=true&populate_end_users=true" % (quote(query), per_page)
 
 
 def host_device_mapping(host_id):

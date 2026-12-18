@@ -119,7 +119,7 @@ class Fleet5Tests(unittest.TestCase):
             ("GET", V + "/reports?per_page=1000&fleet_id=3"): (200, {"reports": [{"id": 7, "name": dex.REPORT}, {"id": 8, "name": dex.CRASH_REPORT}]}),
             ("GET", V + "/reports/7/report"): (200, {"results": [row]}),
             ("GET", V + "/reports/8/report"): (200, {"results": []}),
-            ("GET", V + "/hosts?per_page=1000&device_mapping=true&fleet_id=3"): (200, {"hosts": [PC]}),
+            ("GET", V + "/hosts?per_page=1000&device_mapping=true&populate_end_users=true&fleet_id=3"): (200, {"hosts": [PC]}),
             ("GET", V + "/policies?fleet_id=3&merge_inherited=true&per_page=500"): (200, {"policies": [
                 {"name": "DEX - Disk space above 10% on C: (Windows)", "failing_host_count": 2}, {"name": "Other", "failing_host_count": 9}]}),
         })

@@ -166,8 +166,8 @@ class ServerTests(unittest.TestCase):
         self.me = {"user": {"name": "Pat", "email": "pat@example.com", "global_role": "technician", "teams": []}}
         self.fake = FakeFleet({
             ("GET", "/api/v1/fleet/me"): (lambda f: (200, self.me), None),
-            ("GET", H + "?per_page=12&device_mapping=true&query=jdoe"): (200, {"hosts": []}),
-            ("GET", H + "?per_page=12&device_mapping=true&query=jdoe%40example.com"): (200, {"hosts": [dict(PC, device_mapping=[{"email": "jdoe@example.com"}])]}),
+            ("GET", H + "?per_page=12&device_mapping=true&populate_end_users=true&query=jdoe"): (200, {"hosts": []}),
+            ("GET", H + "?per_page=12&device_mapping=true&populate_end_users=true&query=jdoe%40example.com"): (200, {"hosts": [dict(PC, device_mapping=[{"email": "jdoe@example.com"}])]}),
             ("GET", H + "/7"): (200, {"host": PC}),
             ("GET", H + "/7/device_mapping"): (200, {"device_mapping": [{"email": "jdoe@example.com"}]}),
             ("GET", "/api/v1/fleet/reports?per_page=1000&fleet_id=3"): (200, {"queries": [{"id": 21, "name": "Support - Users"}]}),

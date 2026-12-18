@@ -88,13 +88,13 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(headers.get("Authorization"), "Bearer tok")
 
     def test_host_search_with_one_match_says_so(self):
-        self.fake.routes[("GET", H + "?query=pc-00&per_page=20")] = (200, {"hosts": [PC]})
+        self.fake.routes[("GET", H + "?query=pc-00&per_page=20&device_mapping=true&populate_end_users=true")] = (200, {"hosts": [PC]})
         rc, out, err = self.deckhand("host", "pc-00")
         self.assertEqual(rc, 0, err)
         self.assertIn("using the one host that matches: PC-0001", err)
 
     def test_host_search_with_many_matches_lists_and_stops(self):
-        self.fake.routes[("GET", H + "?query=pc&per_page=20")] = (200, {"hosts": [PC, OFF]})
+        self.fake.routes[("GET", H + "?query=pc&per_page=20&device_mapping=true&populate_end_users=true")] = (200, {"hosts": [PC, OFF]})
         rc, out, err = self.deckhand("host", "pc")
         self.assertEqual(rc, 1)
         self.assertIn("2 hosts match it", err)
@@ -102,7 +102,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(out, "")
 
     def test_host_unknown(self):
-        self.fake.routes[("GET", H + "?query=nope&per_page=20")] = (200, {"hosts": []})
+        self.fake.routes[("GET", H + "?query=nope&per_page=20&device_mapping=true&populate_end_users=true")] = (200, {"hosts": []})
         rc, _, err = self.deckhand("host", "nope")
         self.assertEqual(rc, 1)
         self.assertIn("No host matches 'nope'", err)
@@ -386,14 +386,23 @@ class CommandTests(unittest.TestCase):
         self.assertIn("Invoke-Fix.ps1", err)
         self.assertIn("(changes the PC)", err)
         self.assertNotIn("mac.sh", err)   # only Windows scripts for a Windows host
-        rc, _, err = self.deckhand("run", "PC-0001", "fix", answers=["1", "y"])   # Invoke-Fix.ps1 and fix.ps1 both match: pick
+        rc, _, err = self.deckhand("run", "PC-0001", "fix", answers=["y"])   # Invoke-Fix.ps1 and fix.ps1 match: exact name wins
         self.assertEqual(rc, 0, err)
-        self.assertIn("matches 2 of them", err)
+        self.assertIn("'fix' -> fix.ps1", err)
+        self.assertIn("deckhand run PC-0001 Invoke-Fix", err)   # how to get the other one
         self.assertEqual(len(self.posts()), 1)
-        rc, _, err = self.deckhand("run", "PC-0001", "fix")                     # no terminal: listed, never guessed
+        for n in ("Invoke-PrinterReset.ps1", "Invoke-PrinterPurge.ps1"):
+            (self.diag / n).write_text("Remove-Item C:\\x\n")
+        rc, _, err = self.deckhand("run", "PC-0001", "printer")              # no terminal, nothing to go on: listed, never guessed
         self.assertEqual(rc, 1)
         self.assertIn("matches more than one script", err)
-        self.assertEqual(self.deckhand("run", "PC-0001", "ps1", answers=["x"])[0], 2)   # nothing picked
+        rc, _, err = self.deckhand("run", "PC-0001", "printer", answers=["1", "n"])
+        self.assertIn("matches 2 of them", err)
+        self.assertIn("Enter=1", err)
+        rc, _, err = self.deckhand("run", "PC-0001", "printer", answers=["n"])   # the pick is remembered for 'printer'
+        self.assertIn("your last pick for 'printer'", err)
+        self.assertIn("Run Invoke-PrinterPurge.ps1", err)
+        self.assertEqual(self.deckhand("run", "PC-0001", "invoke", answers=["x"])[0], 2)   # nothing picked
         self.assertEqual(self.deckhand("run", "PC-0001", "nothing")[0], 1)
         self.assertEqual(self.deckhand("diag")[0], 2)
         self.assertEqual(self.deckhand("run", "PC-0001")[0], 2)                  # no name, no terminal

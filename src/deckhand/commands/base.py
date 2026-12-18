@@ -146,7 +146,9 @@ class Base:
     def host_card_line(self):
         h, u = self.host, self.ui
         stat = "%s%s online%s" % (u.GRN, u.S["dot"], u.R) if h["status"] == "online" else "%s%s %s%s" % (u.YEL, u.S["skip"], h["status"], u.R)
-        return "%s%s%s  %s  %sfleet %s %s id %s%s" % (u.B, h["name"], u.R, stat, u.D, h["team"], u.S["sep"], h["id"], u.R)
+        user = render.user_of(h.get("json") or {})
+        who = "  %s%s%s" % (u.CYN, user, u.R) if user else ""
+        return "%s%s%s  %s%s  %sfleet %s %s id %s%s" % (u.B, h["name"], u.R, stat, who, u.D, h["team"], u.S["sep"], h["id"], u.R)
 
     def rule(self, title=""):
         u = self.ui
@@ -170,9 +172,9 @@ class Base:
             f, n = d / ("%s-%d.txt" % (stem, n)), n + 1
         return f
 
-    def pick(self, q, items, label, usage=None):
+    def pick(self, q, items, label, usage=None, default=None):
         """A numbered list on stderr and one answer from the terminal. With no terminal: usage=(message, hint)
-        stops with a usage error, else it says to pass the name."""
+        stops with a usage error, else it says to pass the name. default: the number Enter picks."""
         u = self.ui
         if not is_terminal(u.stdin):
             if usage:
@@ -180,9 +182,9 @@ class Base:
             u.die("Pick needs a terminal.", "Pass the name on the command line.")
         for n, it in enumerate(items, 1):
             u._e("  %s%2d%s  %s" % (u.CYN, n, u.R, label(it)))
-        u.err.write("%s?%s %s %s[1-%d]%s " % (u.CYN + u.B, u.R, q, u.D, len(items), u.R))
+        u.err.write("%s?%s %s %s[1-%d%s]%s " % (u.CYN + u.B, u.R, q, u.D, len(items), ", Enter=%d" % default if default else "", u.R))
         u.err.flush()
-        a = u.stdin.readline().strip()
+        a = u.stdin.readline().strip() or (str(default) if default else "")
         if not a.isdigit() or not 1 <= int(a) <= len(items):
             u.usage_die("Nothing picked.", "Run: deckhand %s --help" % self.cmd)
         return items[int(a) - 1]

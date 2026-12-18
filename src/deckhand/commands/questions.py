@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 
 from .. import endpoints as E
+from .. import render
 from .. import questions as Q
 from ..api import Fleet, FleetError, fleet_id_of, host_name, renamed
 
@@ -297,10 +298,7 @@ def _syncml_status(raw):
 
 
 def _user(h):
-    for m in h.get("device_mapping") or []:
-        if m.get("email"):
-            return m["email"]
-    return "-"
+    return render.user_of(h) or "-"
 
 
 def _vkey(v):

@@ -14,8 +14,9 @@ from pathlib import Path
 from .. import render
 from .. import endpoints as E
 from .. import readonly
-from ..api import Fleet, FleetError, match_name
-from ..ui import duration, size
+from .. import scriptmatch
+from ..api import Fleet, FleetError
+from ..ui import duration, is_terminal, size
 from .base import host_info
 from .runguard import RunGuard
 
@@ -30,7 +31,7 @@ class RunCommands(RunGuard):
     # ======================================================================== run (also: diag)
     def c_run(self, args):
         """deckhand run <host> [name|file]: one command for every script. A real file path runs that file;
-        anything else is a name matched (api.match_name) against the diag folder and the host's fleet
+        anything else is a name matched (scriptmatch: exact, main script, read-only, last pick) against the diag folder and the host's fleet
         library. No name, or several matches: pick from a list. --saved keeps to the fleet library.
         Several hosts (A,B or A B C <script>, --label, --hosts-file): one card, one y/N, run in parallel."""
         opts, pos = self.parse(args)
@@ -141,11 +142,7 @@ class RunCommands(RunGuard):
                         "Put .ps1 or .sh files in the diag folder (diag_dir / DECKHAND_DIAG_DIR), or give a file path.")
         first = "deckhand run %s" % (h["name"] if not many else "%s,..." % h["name"])
         if want:
-            if not match_name(items, want):
-                self.ui.die("No script matches '%s'." % want, "See them: deckhand run %s --list" % h["name"],
-                            "The last word is the script. Several hosts and no script? Join them with commas: deckhand run %s,%s"
-                            % (h["name"], want))
-            it = self.pick_named(items, want, "script", "See them: deckhand run %s --list" % h["name"], choose=_script_line)
+            it = self.match_script(items, want, h["name"])
         else:
             it = self.pick("Which script?", items, _script_line,
                            usage=("Which script?", "%s <name>   or   deckhand run %s --list" % (first, h["name"])))
@@ -160,6 +157,44 @@ class RunCommands(RunGuard):
                         "Missing for: %s" % ", ".join("%s (%s)" % (x["name"], x["team"]) for x in lacking),
                         "Run those separately, or add the script to their fleet.")
         return {"name": it["name"]}
+
+    def match_script(self, items, want, host):
+        """One script for a name (scriptmatch rules), or a list best first; a pick from the list is
+        remembered for the next time the same name matches several."""
+        hits = scriptmatch.matches(items, want)
+        if not hits:
+            close = scriptmatch.suggest(items, want)
+            self.ui.die("No script matches '%s'." % want,
+                        ("Did you mean: %s" % ", ".join(close)) if close else "See them: deckhand run %s --list" % host,
+                        "The last word is the script. Several hosts and no script? Join them with commas: deckhand run %s,%s"
+                        % (host, want))
+        picks = scriptmatch.Picks(self.cfg.cache_dir)
+        it, why = scriptmatch.choose(hits, want, picks.get(want))
+        if it:
+            others = [x["name"] for x in hits if x is not it]
+            if others:
+                self.ui.info("'%s' -> %s  %s(%s; also matches %s)%s" % (want, it["name"], self.ui.D, why, ", ".join(others[:4])
+                                                                     + (", ..." if len(others) > 4 else ""), self.ui.R))
+                self.ui.hint("For another one, give more of its name: deckhand run %s %s" % (host, self.short_name(items, others[0])))
+            return it
+        hits = scriptmatch.ordered(hits, want)
+        if not is_terminal(self.ui.stdin):
+            names = [x["name"] for x in hits]
+            self.ui.die("'%s' matches more than one script (%d): %s%s" % (want, len(names), ", ".join(names[:8]), ", ..." if len(names) > 8 else ""),
+                        "Use more of the name.")
+        self.ui.info("'%s' matches %d of them:" % (want, len(hits)))
+        it = self.pick("Which script?", hits, _script_line, default=1)
+        picks.put(want, it["name"])
+        return it
+
+    @staticmethod
+    def short_name(items, name):
+        """The shortest thing to type that picks name: without its verb if that is enough, else its full stem."""
+        for cand in (_short(name), re.sub(r"\.(ps1|sh)$", "", name, flags=re.I)):
+            it, _ = scriptmatch.choose(scriptmatch.matches(items, cand), cand)
+            if it and it["name"] == name:
+                return cand
+        return name
 
     def script_items(self, hosts=None, diag=True):
         """What deckhand run can run: the diag folder and the fleet libraries (the hosts' fleets, or the
@@ -510,4 +545,11 @@ def _names(hosts, most=8):
 
 def _script_line(x):
     tag = "diag" if x["from"] == "diag" else "fleet"
-    return "%-34s %-6s %s" % (x["name"], tag, x["desc"])
+    kind = x["kind"] if x["kind"] != "-" else ""
+    desc = x["desc"] if x["desc"] != "-" else ""
+    return "%-34s %-6s %-10s %s" % (x["name"], tag, kind, desc)
+
+
+def _short(name):
+    """The name without its verb and extension: what to type to get it."""
+    return re.sub(r"^(Get|Test|Invoke|Show)-", "", re.sub(r"\.(ps1|sh)$", "", name, flags=re.I))

@@ -24,7 +24,7 @@
 | `deckhand serve` | Support desk window: look up a user or PC, see it at a glance, run curated checks and fixes (see below) |
 | `deckhand open <host>` | Open the host's Fleet page |
 | `deckhand refetch <host>` | Ask the host to report in now |
-| `deckhand run <host> [script]` | Run a script (diag folder, fleet library or a file) on a host and print its output; no name = pick from a list; `--list` shows them |
+| `deckhand run <host> [script]` | Run a script (diag folder, fleet library or a file) on a host and print its output; no name = pick from a list; `--list` shows them. A part of a name picks the main (Get-...Diag) script, the only read-only one, or your last pick; add a word (`setuprecorderstop`) for another |
 | `deckhand run A,B [script]` | The same on several hosts (also `A B C script`, `--label`, `--hosts-file`): one y/N, up to 8 at a time, a log per host and a summary |
 | `deckhand run <host> <script> --yes` | Same, without the `[y/N]`, only for a script that passes the read-only check (card and log still show it) |
 | `deckhand install <host> <package>` | Install a package Fleet offers the host |

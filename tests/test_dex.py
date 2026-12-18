@@ -33,7 +33,7 @@ def routes(with_crash=True):
         ("GET", "/api/v1/fleet/reports?per_page=1000&fleet_id=3"): (200, {"queries": qs}),
         ("GET", "/api/v1/fleet/reports/7/report"): (200, {"results": [ROW, ROW2]}),
         ("GET", "/api/v1/fleet/reports/8/report"): (200, {"results": [CRASH]}),
-        ("GET", "/api/v1/fleet/hosts?per_page=1000&device_mapping=true&fleet_id=3"): (200, {"hosts": HOSTS}),
+        ("GET", "/api/v1/fleet/hosts?per_page=1000&device_mapping=true&populate_end_users=true&fleet_id=3"): (200, {"hosts": HOSTS}),
         ("GET", "/api/v1/fleet/fleets/3/policies"): (200, {"policies": [{"name": "DEX - Disk space above 10% on C: (Windows)", "failing_host_count": 1},
                                                                       {"name": "Other", "failing_host_count": 9}]}),
     }
