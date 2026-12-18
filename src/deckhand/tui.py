@@ -31,7 +31,7 @@ from textual.widgets import (DataTable, Footer, Header, Input, Label, OptionList
 from textual.widgets.option_list import Option
 
 from . import __version__
-from .render import os_of
+from .render import full_name_of, os_of, user_of
 
 BIN = [sys.executable, "-m", "deckhand"]
 CACHE_DIR = Path.home() / "deckhand/.cache"  # set by main()
@@ -83,16 +83,6 @@ def ident_of(h: dict) -> str:
 
 def team_of(h: dict) -> str:
     return h.get("fleet_name") or h.get("team_name") or "Unassigned"
-
-
-def user_of(h: dict) -> str:
-    for u in h.get("end_users") or []:
-        if u.get("idp_username"):
-            return u["idp_username"]
-    for m in h.get("device_mapping") or []:
-        if m.get("email"):
-            return m["email"]
-    return ""
 
 
 def parse_ts(ts):
@@ -362,7 +352,7 @@ class DeckhandTui(App):
             if status and (h.get("status") or "") != status:
                 continue
             if q:
-                hay = " ".join(str(x) for x in (name_of(h), h.get("hardware_serial"), user_of(h), os_of(h),
+                hay = " ".join(str(x) for x in (name_of(h), h.get("hardware_serial"), user_of(h), full_name_of(h), os_of(h),
                                                   team_of(h), h.get("primary_ip"), h.get("hostname")) if x).lower()
                 if q not in hay:
                     continue
@@ -467,8 +457,8 @@ class DeckhandTui(App):
         kv("Model", " ".join(x for x in (h.get("hardware_vendor"), h.get("hardware_model")) if x) or "-")
         kv("OS", os_of(h) or "-")
         kv("Fleet", team_of(h))
-        u = user_of(h)
-        kv("User", u if u else Text("not mapped", style="dim"))
+        u, full = user_of(h), full_name_of(h)
+        kv("User", Text.assemble(u, ("  " + full, "dim")) if u and full else (u or Text("not mapped", style="dim")))
         kv("Last seen", "%s  %s" % (ago(h.get("seen_time")), local_time(h.get("seen_time"))))
         kv("IP", h.get("primary_ip") or "-")
         agent = " · ".join(x for x in (("fleetd " + h["orbit_version"]) if h.get("orbit_version") else "",

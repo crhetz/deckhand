@@ -194,14 +194,27 @@ def host_name(h):
     return h.get("display_name") or h.get("computer_name") or h.get("hostname") or "?"
 
 
+IDP_SOURCES = ("idp", "mdm_idp_accounts")  # device_mapping sources that come from the identity provider
+
+
 def user_of(h):
+    """The host's user: the IdP user Fleet reports (end_users), else an IdP-sourced device_mapping email,
+    else any other mapped email (Chrome profile, custom)."""
     for u in h.get("end_users") or []:
-        e = u.get("idp_username") or ""
-        if e:
-            return e
-    for m in h.get("device_mapping") or []:
-        if m.get("email"):
+        if u.get("idp_username"):
+            return u["idp_username"]
+    emails = [m for m in h.get("device_mapping") or [] if m.get("email")]
+    for m in emails:
+        if m.get("source") in IDP_SOURCES:
             return m["email"]
+    return emails[0]["email"] if emails else ""
+
+
+def full_name_of(h):
+    """The IdP full name for the host's user, or ''."""
+    for u in h.get("end_users") or []:
+        if u.get("idp_full_name"):
+            return u["idp_full_name"]
     return ""
 
 
@@ -243,8 +256,8 @@ def cmd_host_card(d, argv):
     kv("OS", v(os_of(h)) + (dim("  " + h.get("code_name")) if h.get("code_name") else ""))
     kv("Fleet", team_name(h))
     u = user_of(h)
-    names = [x.get("idp_full_name") for x in h.get("end_users") or [] if x.get("idp_full_name")]
-    kv("User", (u + (dim("  " + names[0]) if names else "")) if u else dim("not mapped"))
+    name = full_name_of(h)
+    kv("User", (u + (dim("  " + name) if name else "")) if u else dim("not mapped"))
     kv("Last seen", "%s  %s" % (ago(h.get("seen_time")), dim(local_time(h.get("seen_time")))))
     ip = v(h.get("primary_ip"))
     if h.get("public_ip"):

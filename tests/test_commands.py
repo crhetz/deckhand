@@ -113,7 +113,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(self.deckhand("host", "--nope")[0], 2)
 
     def test_hosts_filters_build_the_query(self):
-        path = H + "?per_page=10&device_mapping=true&order_key=display_name&query=pc&status=online&fleet_id=3"
+        path = H + "?per_page=10&device_mapping=true&populate_end_users=true&order_key=display_name&query=pc&status=online&fleet_id=3"
         self.fake.routes[("GET", path)] = (200, {"hosts": [PC]})
         rc, out, err = self.deckhand("hosts", "pc", "--status", "online", "--fleet", "pilot", "--limit", "10")
         self.assertEqual(rc, 0, err)
@@ -129,7 +129,7 @@ class CommandTests(unittest.TestCase):
         self.assertIn("No single fleet matches 'Nowhere'", err)
 
     def test_hosts_none_found(self):
-        self.fake.routes[("GET", H + "?per_page=50&device_mapping=true&order_key=display_name&query=zzz")] = (200, {"hosts": []})
+        self.fake.routes[("GET", H + "?per_page=50&device_mapping=true&populate_end_users=true&order_key=display_name&query=zzz")] = (200, {"hosts": []})
         rc, out, err = self.deckhand("hosts", "zzz")
         self.assertEqual(rc, 0)
         self.assertIn("No hosts matching 'zzz'", err)

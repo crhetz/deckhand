@@ -5,7 +5,7 @@
 - a full-screen host browser in your terminal (`deckhand tui`)
 - a device experience (DEX) dashboard in your browser, built from live Fleet data (`deckhand dex`)
 - a small support desk window with a curated list of checks and fixes (`deckhand serve`)
-- running scripts and installing packages on a PC, always after a `[y/N]` card
+- running scripts and installing packages on a PC, always after a `[y/N]` card (`run --yes` skips the `[y/N]` only for read-only scripts)
 - shipping changes to a `fleetctl gitops` repo as draft PRs
 
 ## Commands
@@ -13,7 +13,7 @@
 | Command | What it does |
 | --- | --- |
 | `deckhand host <name\|serial>` | One host at a glance: status, user, OS, disk, failing policies, labels |
-| `deckhand hosts [search]` | Find hosts by name, serial, user email or IP; filters `--failing <policy>`, `--mdm-off`, `--not-seen 7d`, `--low-disk <GB>`, `--csv` |
+| `deckhand hosts [search]` | Find hosts by name, serial, user email or IP; the User column is the IdP user when Fleet has one; filters `--failing <policy>`, `--mdm-off`, `--not-seen 7d`, `--low-disk <GB>`, `--csv` |
 | `deckhand activity <host>` | What happened on a PC: scripts, installs, MDM commands, and what's queued |
 | `deckhand ask <host> <question>` | Ask a PC now (live, read-only): a saved question such as `disk` or `reboot-pending`, or SQL; `--label` asks a whole label |
 | `deckhand software <app>` | Which versions are out there and on how many PCs; `--hosts`, `--missing`, `--vulnerable` |
@@ -24,9 +24,12 @@
 | `deckhand serve` | Support desk window: look up a user or PC, see it at a glance, run curated checks and fixes (see below) |
 | `deckhand open <host>` | Open the host's Fleet page |
 | `deckhand refetch <host>` | Ask the host to report in now |
-| `deckhand run <host> <script>` | Run a Fleet script on a host and print its output |
+| `deckhand run <host> [script]` | Run a script (diag folder, fleet library or a file) on a host and print its output; no name = pick from a list; `--list` shows them |
+| `deckhand run A,B [script]` | The same on several hosts (also `A B C script`, `--label`, `--hosts-file`): one y/N, up to 8 at a time, a log per host and a summary |
+| `deckhand run <host> <script> --yes` | Same, without the `[y/N]`, only for a script that passes the read-only check (card and log still show it) |
 | `deckhand install <host> <package>` | Install a package Fleet offers the host |
-| `deckhand diag <host> <name>` | Run a diagnostic script from your diag folder |
+| `deckhand diag <host> <name>` | Another name for `run` |
+| `deckhand cancel <host>` | Show what Fleet has queued for a PC and cancel it (asks first); `--scripts-only`, `--list` |
 | `deckhand scripts`, `deckhand labels` | List scripts and labels |
 | `deckhand ship`, `push`, `preflight`, `check`, `sync`, `tidy`, `upload` | Work with your gitops repo |
 | `deckhand drift`, `export` | What Fleet has that the repo doesn't (and back); turn a UI-made label, report, policy or script into a staging folder |
@@ -39,7 +42,7 @@ Nothing organization-specific is built in. You point it at your Fleet and your f
 
 ## Repo layout
 
-- `src/deckhand/`: the tool. `cli.py` reads the command line; the commands live in `commands/` (`registry.py` lists every command and option once: parsing, help and completions come from it; `hosts.py` and `lookups.py` look-ups, `questions.py` ask/software/csp, `actions.py` run/refetch/install/diag, `repo.py` and `fleetrepo.py` the gitops repo, `admin.py` login/doctor/tui/help). Every Fleet API path is in `endpoints.py`; `gitops/` is the ship/push/preflight package. `setup.py` is the step-by-step login, `api.py` talks to Fleet, `ui.py` draws the terminal output.
+- `src/deckhand/`: the tool. `cli.py` reads the command line; the commands live in `commands/` (`registry.py` lists every command and option once: parsing, help and completions come from it; `hosts.py` and `lookups.py` look-ups, `questions.py` ask/software/csp, `run.py` run/diag, `cancel.py` cancel, `actions.py` refetch/install, `repo.py` and `fleetrepo.py` the gitops repo, `admin.py` login/doctor/tui/help). Every Fleet API path is in `endpoints.py`; `gitops/` is the ship/push/preflight package. `setup.py` is the step-by-step login, `api.py` talks to Fleet, `ui.py` draws the terminal output.
 - `tests/`: unit and end-to-end tests against a fake Fleet (see Development).
 - `install/`: the one-line setups `get.sh` (macOS) and `get.ps1` (Windows), and the installers they run, `install.sh` and `Install-Deckhand.ps1`. Run from a clone, the installers install that folder editable, so `git pull` updates the tool.
 - Runtime files stay out of git: logs, caches and the fleetctl download live under the deckhand folder (`DECKHAND_ROOT`, default `~/deckhand`), settings in `~/.config/deckhand`.
@@ -129,6 +132,7 @@ The token goes into Keychain on a Mac or Credential Manager on Windows. It's nev
 | `check_script` | none | Repo-relative Python check that `preflight` and `check` run (e.g. `ci/check.py`) |
 | `lint_script` | none | Repo-relative PowerShell lint script; without it the bundled lint runs |
 | `fleetctl` | none | A fleetctl to use as-is (for PCs that can't download from GitHub); without it pre-flight downloads the one matching your server |
+| `private_names` | none | Comma-separated names and handles that must not land in the repo (`ship`/`push` text check), e.g. `jdoe, Doe` |
 
 ## Host browser (`deckhand tui`)
 
@@ -190,12 +194,14 @@ deckhand push "Title"    # the changes already in your clone
 ```
 
 `ship` runs these steps in order:
-1. Gets a fresh main.
+1. Checks the PR title and body (see "Text check" below), then gets a fresh main.
 2. Applies the staging folder.
 3. Runs pre-flight: YAML, path refs, label lengths, secrets, your `check_script` or PowerShell lint, and `fleetctl gitops --dry-run`. fleetctl matches the server version and is checksum-verified. If the dry run fails only because one software package could not be downloaded from the vendor's server (EOF, timeout, connection reset, 5xx), and your change doesn't mention that package, pre-flight says "Upstream download failed, not your change", names the package and URL, tries the URL once more, and asks `[y/N]` to go on. Yes marks the dry run SKIPPED (never passed) and adds a note to the PR body; the PR's own dry-run check still runs. Any other error, an HTTP 404, or a package your change touches still stops the ship.
-4. Shows one review card and asks `[y/N]`.
+4. Text check on every line the change adds, then one review card and `[y/N]`.
 5. Creates the branch, commits, pushes and opens a draft PR. It uses `gh` if it's signed in; otherwise it opens GitHub's new-PR page in your browser.
 6. Goes back to main and lists what else is ready.
+
+**Text check.** A gitops repo is shared work, so the PR text and the comments in it should say what changed and why, not who asked or where it was talked about. `ship` and `push` look for the names in your `private_names` setting (a name of 3 characters or fewer matches only as written; longer ones ignore case; host names, `DOMAIN\user`, `$variables` and hyphenated labels like `jdoe-test` don't count) and for AI-chat context: chat links (claude.ai, chatgpt.com), session ids, "as we discussed", "in this thread", and AI assistant names. A hit in the PR title or body stops before anything changes, with the line to reword. A hit in an added line is listed with file and line number and asks `Ship these lines anyway? [y/N]`; without a terminal it stops. Only added lines are checked, so old text never blocks a ship. Text inside base64 blobs is not decoded. Set the names once, e.g. `export DECKHAND_PRIVATE_NAMES="jdoe, Doe"` or `"private_names"` in your config file.
 
 It never pushes to main and never merges. If a step fails, the clone is left clean: the applied changes go to `git stash` rather than being deleted.
 
@@ -224,6 +230,7 @@ PYTHONPATH=tests python3 -m unittest discover -s tests
 The tests need no Fleet and no network: `tests/fakefleet.py` is a small local Fleet API.
 - `test_commands.py` runs every everyday command (host, hosts, labels, scripts, open, refetch, run, install, diag), including the `[y/N]` answers and the refusal without a terminal.
 - `test_gitops.py` runs ship, push, sync and upload end to end against a local git origin and a stand-in fleetctl.
+- `test_run_many.py` covers run on several hosts; `test_cancel.py` covers cancel; `test_v241.py` covers the 2.4.1 fixes; `test_v25_idp.py` covers the IdP user in the hosts list.
 - `test_v23.py` covers ask, software, csp, activity, access, the hosts filters, drift, export and doctor's fleetctl check, and that every command in the registry has code, help and completions.
 - `test_setup.py` walks through `deckhand login` with scripted answers; `test_tui.py` drives the TUI headless (skipped without Textual).
 

@@ -1,4 +1,5 @@
-"""deckhand run (also: diag): one script on one host or many, always after a card and one [y/N]."""
+"""deckhand run (also: diag): one script on one host or many, always after a card and one [y/N]
+(--yes skips only the y/N, and only for a script that passes the read-only check)."""
 from __future__ import annotations
 
 import os
@@ -12,17 +13,20 @@ from pathlib import Path
 
 from .. import render
 from .. import endpoints as E
-from ..api import Fleet, FleetError
+from .. import readonly
+from ..api import Fleet, FleetError, match_name
 from ..ui import duration, size
 from .base import host_info
+from .runguard import RunGuard
 
 PARALLEL = 8        # runs at a time on several hosts (--parallel)
 MAX_PARALLEL = 20
 MAX_HOSTS = 50      # one run reaches at most this many hosts; bigger groups belong in Fleet's batch run
 SHOW_HOSTS = 15     # hosts listed on the confirmation card
+SKIPPED_NOTE = "confirmation skipped (--yes): the script passed the read-only check"
 
 
-class RunCommands:
+class RunCommands(RunGuard):
     # ======================================================================== run (also: diag)
     def c_run(self, args):
         """deckhand run <host> [name|file]: one command for every script. A real file path runs that file;
@@ -31,6 +35,7 @@ class RunCommands:
         Several hosts (A,B or A B C <script>, --label, --hosts-file): one card, one y/N, run in parallel."""
         opts, pos = self.parse(args)
         saved, log, list_ = opts.get("--saved", ""), not opts.get("--no-log"), opts.get("--list")
+        yes = bool(opts.get("--yes"))
         label, hfile, online_only = opts.get("--label", ""), opts.get("--hosts-file", ""), opts.get("--online-only")
         par = int(opts.get("--parallel", str(PARALLEL)))
         if not 1 <= par <= MAX_PARALLEL:
@@ -49,8 +54,9 @@ class RunCommands:
             self.ui.usage_die("Give a script name or --saved, not both.", "Run: deckhand run --help")
         want = want or saved
         if list_:
-            if want or group or len(idents) > 1:
-                self.ui.usage_die("--list shows them all for one host (or none); drop the script name.", "Run: deckhand run --help")
+            if want or group or len(idents) > 1 or yes:
+                self.ui.usage_die("--list shows them all for one host (or none); drop the script name%s." % (" and --yes" if yes else ""),
+                                  "Run: deckhand run --help")
             return self.list_scripts(idents[0] if idents else "")
         if not idents and not group:
             self.ui.usage_die("Which host?", "deckhand run <host> [script]   or   deckhand run --list")
@@ -63,19 +69,19 @@ class RunCommands:
         if not group and len(idents) == 1:   # one host: the classic run
             h = self.resolve(idents[0])
             if is_file:
-                return self.run_on_host(h, want, "", log)
+                return self.run_on_host(h, want, "", log, yes=yes)
             it = self.choose_script([h], want, saved)
-            return self.run_on_host(h, it.get("path", ""), "" if it.get("path") else it["name"], log, it.get("does", ""))
+            return self.run_on_host(h, it.get("path", ""), "" if it.get("path") else it["name"], log, it.get("does", ""), yes)
 
         hosts, skipped = self.gather_hosts(idents, label, hfile, online_only)
         if not hosts:
             self.ui.warn("None of the %d host%s is online right now." % (len(skipped), "" if len(skipped) == 1 else "s"))
             return 4
         if is_file:
-            return self.run_on_hosts(hosts, want, "", log, skipped=skipped, par=par)
+            return self.run_on_hosts(hosts, want, "", log, skipped=skipped, par=par, yes=yes)
         it = self.choose_script(hosts, want, saved)
         return self.run_on_hosts(hosts, it.get("path", ""), "" if it.get("path") else it["name"], log,
-                                 it.get("does", ""), skipped, par)
+                                 it.get("does", ""), skipped, par, yes)
 
     def gather_hosts(self, idents, label, hfile, online_only):
         """Hosts named on the command line, in a label and in a hosts file, each found exactly
@@ -90,6 +96,10 @@ class RunCommands:
             names = [n for n in names if n]
             if not names:
                 self.ui.die("%s lists no hosts." % hfile, "One host name or serial per line; # starts a comment.")
+            distinct = {n.lower() for n in names} | {i.lower() for i in idents}
+            if len(distinct) > MAX_HOSTS:   # say so before looking up every line, one Fleet call each
+                self.ui.die("%s and the command line name %d hosts; deckhand runs a script on at most %d at once." % (hfile, len(distinct), MAX_HOSTS),
+                            "Split the file, or use Fleet's batch run (Scripts page) for a whole fleet.")
             hosts += [self.resolve(n) for n in names]
         if label:
             lab = self.find_label(label)
@@ -131,6 +141,10 @@ class RunCommands:
                         "Put .ps1 or .sh files in the diag folder (diag_dir / DECKHAND_DIAG_DIR), or give a file path.")
         first = "deckhand run %s" % (h["name"] if not many else "%s,..." % h["name"])
         if want:
+            if not match_name(items, want):
+                self.ui.die("No script matches '%s'." % want, "See them: deckhand run %s --list" % h["name"],
+                            "The last word is the script. Several hosts and no script? Join them with commas: deckhand run %s,%s"
+                            % (h["name"], want))
             it = self.pick_named(items, want, "script", "See them: deckhand run %s --list" % h["name"], choose=_script_line)
         else:
             it = self.pick("Which script?", items, _script_line,
@@ -221,14 +235,17 @@ class RunCommands:
             return "~" + os.path.abspath(file)[len(home):]
         return file
 
-    def run_on_host(self, h, file, saved, log, desc=""):
-        """Runs a file or a saved script (by its exact library name) on host h, after the card and [y/N]."""
+    def run_on_host(self, h, file, saved, log, desc="", yes=False):
+        """Runs a file or a saved script (by its exact library name) on host h, after the card and [y/N]
+        (with yes: after the card, once the script passed the read-only check)."""
         u = self.ui
         if file:
             text, kind = self.script_text(file, [h])
             label = os.path.basename(file)
         else:
             text, label, kind = "", saved, "saved script in %s" % h["team"]
+        if yes:
+            self.must_be_read_only(label, text, saved, [h])
 
         u_quiet, u.quiet = u.quiet, False  # the confirmation card always shows, even with -q: it is the safety check
         u._e("")
@@ -241,7 +258,7 @@ class RunCommands:
         if h["status"] != "online":
             u.warn("%s is %s. Fleet may refuse, or the run may time out." % (h["name"], h["status"]))
         u.err.write("\n")
-        ok = u.confirm("Run it on %s now?" % h["name"])
+        ok = self.go_ahead("Run it on %s now?" % h["name"], yes)
         u.quiet = u_quiet
         if not ok:
             u.info("Stopped. Nothing ran.")
@@ -259,9 +276,9 @@ class RunCommands:
         except KeyboardInterrupt:
             u.warn("Cancelled. The script may still run. Check the host's Activity in Fleet: %s" % self.cfg.host_url(h["id"]))
             return 130
-        return self.show_result(h, label, r, int(time.time() - t0), log)[0]
+        return self.show_result(h, label, r, int(time.time() - t0), log, note=SKIPPED_NOTE if yes else "")[0]
 
-    def run_on_hosts(self, hosts, file, saved, log, desc="", skipped=(), par=PARALLEL):
+    def run_on_hosts(self, hosts, file, saved, log, desc="", skipped=(), par=PARALLEL, yes=False):
         """Runs one script on several hosts: one card listing them all, one [y/N], then up to par runs
         at a time. Each host's output is printed (and logged) as it finishes, then a summary.
         Exit 0 = every host exited 0; 4 = the only problem was hosts that didn't answer in time; else 1."""
@@ -272,6 +289,8 @@ class RunCommands:
         else:
             fleets = sorted({h["team"] for h in hosts})
             text, label, kind = "", saved, "saved script in %s" % ", ".join(fleets)
+        if yes:
+            self.must_be_read_only(label, text, saved, hosts)
 
         u_quiet, u.quiet = u.quiet, False
         u._e("")
@@ -294,7 +313,7 @@ class RunCommands:
         if skipped:
             u.info("Left out (not online): %s" % _names(skipped))
         u.err.write("\n")
-        ok = u.confirm("Run it on these %d hosts now?" % n)
+        ok = self.go_ahead("Run it on these %d hosts now?" % n, yes)
         u.quiet = u_quiet
         if not ok:
             u.info("Stopped. Nothing ran.")
@@ -326,7 +345,7 @@ class RunCommands:
                     label, n, u.D, len(rows), u.R), _next, done_q)
                 finished.add(h["id"])
                 if 200 <= st < 300:
-                    rc, result, logf = self.show_result(h, label, body, secs, log, title=h["name"])
+                    rc, result, logf = self.show_result(h, label, body, secs, log, title=h["name"], note=SKIPPED_NOTE if yes else "")
                 else:
                     e = worker.explain("Running the script on %s" % h["name"], st, body,
                                        "No script named '%s' in %s." % (saved, h["team"]) if saved else None)
@@ -366,7 +385,7 @@ class RunCommands:
         u._e("%s%s%s %d of %d hosts did not finish cleanly%s" % (u.RED, u.S["err"], u.R + u.B, n - good, n, u.R))
         return 4 if good + late == n else 1
 
-    def show_result(self, h, label, r, secs, log, title=""):
+    def show_result(self, h, label, r, secs, log, title="", note=""):
         """Saves the log, prints the output and the verdict for one host. Returns (exit code, short result)."""
         u = self.ui
         r = r if isinstance(r, dict) else {}
@@ -377,9 +396,10 @@ class RunCommands:
         logf = self.log_file("run", h["name"]) if log else None
         if logf:
             try:
-                logf.write_text("# %s on %s (id %s, fleet %s) at %s\n# exit code %s, execution %s\n\n%s\n" % (
+                logf.write_text("# %s on %s (id %s, fleet %s) at %s\n%s# exit code %s, execution %s\n\n%s\n" % (
                     label, h["name"], h["id"], h["team"], datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                    "-" if code is None else code, r.get("execution_id") or "-", output), encoding="utf-8")
+                    "# %s\n" % note if note else "", "-" if code is None else code, r.get("execution_id") or "-", output),
+                    encoding="utf-8")
             except OSError:
                 logf = None
 
@@ -403,7 +423,7 @@ class RunCommands:
             u.dim("Fleet keeps only the last 10,000 characters of output.")
         took = " in %s" % duration(secs)
         who = "%s: " % h["name"] if title else ""
-        broken = False
+        broken = failed = False
         results = [line for line in output.split("\n") if re.match(r"^RESULT: (PASS|FAIL)", line)]
         if results:
             result = results[-1]
@@ -420,7 +440,9 @@ class RunCommands:
                     broken, short = True, "script broke"
             else:
                 u._e("%s%s%s %s%s%s" % (u.RED, u.S["err"], u.R + u.B, who, "Checks failed" + result[len("RESULT: FAIL"):], u.R))
-                short = "checks failed"
+                failed, short = True, "checks failed"
+                if code == 0:
+                    u.hint("The script exited 0 but its RESULT line says FAIL; deckhand counts it as failed.")
         elif code == 0:
             u.ok("%sFinished%s %s%s exit code 0%s" % (who, took, u.D, u.S["sep"], u.R))
             short = "exit 0"
@@ -434,7 +456,7 @@ class RunCommands:
             short = "exit %s" % code
         if logf:
             u.dim("  Saved: %s" % logf)
-        return (0 if (not broken and code == 0) else 1), short, logf
+        return (0 if (not broken and not failed and code == 0) else 1), short, logf
 
     # ======================================================================== diag
     def diag_rows(self):
@@ -453,7 +475,7 @@ class RunCommands:
                 continue
             first = re.sub(r"^#\s*", "", (text.split("\n") or [""])[0])
             desc = first.split(" - ", 1)[1] if " - " in first else ""
-            ro = re.search("read-only", text, re.I) and not re.search(r"Set-Content|WriteAllText|Remove-Item|Copy-Item", text, re.I)
+            ro = readonly.check(text, readonly.kind_of(f.name))[0]
             rows.append((str(f), short, desc or "-", "read-only" if ro else "changes PC"))
         return rows
 

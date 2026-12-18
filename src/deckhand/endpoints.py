@@ -60,13 +60,17 @@ def host_by_identifier(ident, major):
     return BASE + "/hosts/identifier/" + quote(ident)
 
 
-def hosts(per_page, query=None, fleet_id=None, status=None, order_key=None, device_mapping=True, extra=None, page=None):
-    """List hosts. extra = more Fleet filters as (name, value) pairs, e.g. [("policy_id", 5)]."""
+def hosts(per_page, query=None, fleet_id=None, status=None, order_key=None, device_mapping=True, extra=None, page=None,
+          end_users=False):
+    """List hosts. extra = more Fleet filters as (name, value) pairs, e.g. [("policy_id", 5)].
+    end_users adds each host's IdP user (end_users[]; Fleet 4.96+, older Fleet ignores it)."""
     path = BASE + "/hosts?per_page=%s" % per_page
     if page:
         path += "&page=%d" % page
     if device_mapping:
         path += "&device_mapping=true"
+    if end_users:
+        path += "&populate_end_users=true"
     if order_key:
         path += "&order_key=" + order_key
     if query:

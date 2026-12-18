@@ -8,8 +8,10 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 from .. import browser
+from ..ui import is_terminal
 
 from .gitio import Git, GitError, logged
+from . import textcheck
 from .preflight import preflight
 from .staging import ManifestError, SHIPPED, apply_manifest, load_manifest, pick_folder, pushed_record, ready_folders, run_apply_sh, title_of
 
@@ -73,6 +75,8 @@ def ship(app, want, title=None, all_ps=False):
     title = title or (manifest or {}).get("title") or title_of(d)
     if not title:
         u.die("%s has no PR title." % d.name, "Give one: deckhand ship %s \"<title>\"" % d.name)
+    _check_pr_text(app, title, (manifest or {}).get("body") or "",
+                   "Reword it in %s, then run: deckhand ship %s" % (d / ("ship.json" if manifest else "apply.sh"), d.name))
     with logged(app, "ship") as log:
         u.header("Ship %s" % d.name)
         u.kv("PR title", title)
@@ -118,6 +122,7 @@ def push(app, title, all_ps=False):
                 return 0
             if not title:
                 u.die("A PR title is needed.", "deckhand push \"<title>\"")
+            _check_pr_text(app, title, "", "Reword the title, then run: deckhand push \"<title>\"")
             git.ensure_signed_in(app.cfg)
             if git.live("fetch", "-q", "origin", "--prune"):
                 u.warn("git fetch failed: lint compares against your last fetch of origin/main.")
@@ -137,6 +142,40 @@ def push(app, title, all_ps=False):
             return _finish(app, git, base, title, "Pushed with `deckhand push`.", all_ps, retry="deckhand push \"%s\"" % title)
         except GitError as e:
             u.die(str(e))
+
+
+def _text_rules(app):
+    return textcheck.rules(textcheck.names_of(app.cfg.private_names))
+
+
+def _check_pr_text(app, title, body, fix):
+    """A PR title or body that names a person (private_names) or AI-chat context stops here, before anything changes."""
+    hits = textcheck.scan_pr(title, body, _text_rules(app))
+    if hits:
+        app.ui.error("The PR text names a person or AI-chat context, which should not land in the repo:")
+        textcheck.show(app.ui, hits)
+        app.ui.die("Nothing changed.", "Say what changed and why, not who asked or where it was discussed.", fix)
+
+
+def _check_added_lines(app, git, staged, retry):
+    """Lines the change adds that name a person or AI-chat context: listed, then one y/N (No without a terminal)."""
+    u = app.ui
+    names = textcheck.names_of(app.cfg.private_names)
+    hits = textcheck.scan_diff(git("diff", "--cached", "-U0", "--no-color", "--no-ext-diff"), _text_rules(app))
+    if not hits:
+        u.ok("Text check: no names%s or AI-chat context in the added lines" % ("" if names else " (private_names is empty)"))
+        return
+    u.header("Text check")
+    u.warn("%d added line(s) name a person or AI-chat context:" % len(hits))
+    textcheck.show(u, hits)
+    u.hint("Comments should say what changed and why, not who asked. Names checked: %s" % (", ".join(names) or "none (set private_names)"))
+    if is_terminal(u.stdin) and u.confirm("Ship these lines anyway?"):
+        u.warn("Shipping with %d flagged line(s), as you chose." % len(hits))
+        return
+    git("reset", "-q")
+    if staged:
+        _set_aside(app, git, "text check")
+    u.die("Nothing was committed or pushed.", "Reword those lines, then run: %s" % retry)
 
 
 def _branch_name(app, title):
@@ -187,6 +226,7 @@ def _finish(app, git, base, title, body, all_ps, retry, staged=False):
     new_branch = cur in (base, "HEAD")
     branch = _branch_name(app, title) if new_branch else cur
     git("add", "-A")
+    _check_added_lines(app, git, staged, retry)
     stat = git("diff", "--cached", "--stat").rstrip()
     patch = Path(app.cfg.log_dir) / ("push-%s.patch" % stamp())
     patch.write_text(git("diff", "--cached"), encoding="utf-8")

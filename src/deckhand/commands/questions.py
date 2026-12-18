@@ -252,17 +252,24 @@ class QuestionCommands:
         row = (r.get("rows") or [{}])[0]
         status, value = _syncml_status(row.get("raw_mdm_command_output") or "")
         value = row.get("mdm_command_output") if row.get("mdm_command_output") not in (None, "") else value
+        rc = 0 if status == "200" else 1
         if opts.get("--json"):
             import json
             self.out(json.dumps({"host": h["name"], "path": path, "status": status, "value": value, "enrollment": row.get("enrollment_status")}))
-            return 0
+            return rc
+        if not status:   # no SyncML status to go by: say so, never a quiet "(no value)"
+            raw = (row.get("raw_mdm_command_output") or "").strip()
+            self.ui.die("%s answered, but deckhand could not read a status for this Get from its MDM answer." % h["name"],
+                        "MDM enrollment on the PC: %s" % (row.get("enrollment_status") or "unknown"),
+                        "Raw answer: %s" % (raw[:300] if raw else "(empty)"),
+                        "If the PC is not MDM-enrolled, mdm_bridge can't read CSPs.")
         u = self.ui
         u.kv("PC", h["name"])
         u.kv("CSP", path)
         u.kv("MDM", row.get("enrollment_status") or "-")
         u.kv("Status", "%s %s" % (status or "-", STATUS_TEXT.get(status, "")))
         self.out(value if value not in (None, "") else "(no value)")
-        return 0 if status in ("200", None, "") else 1
+        return rc
 
 
 CSP_PATH = re.compile(r"^\./(Device/)?Vendor/MSFT/[A-Za-z0-9._%/-]+$")

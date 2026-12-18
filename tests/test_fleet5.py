@@ -96,7 +96,7 @@ class Fleet5Tests(unittest.TestCase):
         self.tearDownCheck()
 
     def test_hosts_in_a_fleet_sends_fleet_id(self):
-        self.fake.routes[("GET", V + "/hosts?per_page=50&device_mapping=true&order_key=display_name&fleet_id=3")] = (200, {"hosts": [PC]})
+        self.fake.routes[("GET", V + "/hosts?per_page=50&device_mapping=true&populate_end_users=true&order_key=display_name&fleet_id=3")] = (200, {"hosts": [PC]})
         rc, out, err = self.deckhand("hosts", "--fleet", "Pilot")
         self.assertEqual(rc, 0, err)
         self.assertIn("PC-0001", out)

@@ -46,10 +46,11 @@ DEFAULTS = {
     "fleetctl": "",           # path to a fleetctl to use as-is; empty = download the one matching the server
     "team_name": "",          # a team edition: shown as "<name> edition" in version, help, doctor and the TUI
     "team_color": "",         # its accent color, #RRGGBB
+    "private_names": "",      # ship/push: names (comma-separated) that must not land in the repo, e.g. "jdoe, Doe"
 }
 ENV = {k: "DECKHAND_" + k.upper() for k in DEFAULTS}
 ENV.update({"tools_dir": "DECKHAND_TOOLS"})
-OPTIONAL_EMPTY = {"fleet_url", "default_fleet", "check_script", "lint_script", "fleetctl", "team_name", "team_color"}  # may be "" in the file
+OPTIONAL_EMPTY = {"fleet_url", "default_fleet", "check_script", "lint_script", "fleetctl", "team_name", "team_color", "private_names"}  # may be "" in the file
 
 
 class ConfigError(Exception):
@@ -75,6 +76,7 @@ class Config:
     fleetctl: str
     team_name: str
     team_color: str
+    private_names: str
     source: dict  # key -> "default" | "<config file path>" | "$ENV_NAME"
 
     def host_url(self, host_id) -> str:

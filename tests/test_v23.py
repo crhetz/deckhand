@@ -138,11 +138,11 @@ class V23(unittest.TestCase):
     # ------------------------------------------------------------------ hosts filters
     def test_hosts_failing_policy_and_mdm(self):
         self.route(E.policies(None, 4), {"policies": [{"id": 21, "name": "Disk encryption on"}]})
-        self.route(E.hosts("50", order_key="display_name", extra=[("policy_id", 21), ("policy_response", "failing")]), {"hosts": [PC]})
+        self.route(E.hosts("50", order_key="display_name", extra=[("policy_id", 21), ("policy_response", "failing")], end_users=True), {"hosts": [PC]})
         rc, out, err = self.deckhand("hosts", "--failing", "encryption")
         self.assertEqual(rc, 0, err)
         self.assertIn("PC-0001", out)
-        self.route(E.hosts("50", order_key="display_name", extra=[("mdm_enrollment_status", "unenrolled")]), {"hosts": [MAC]})
+        self.route(E.hosts("50", order_key="display_name", extra=[("mdm_enrollment_status", "unenrolled")], end_users=True), {"hosts": [MAC]})
         rc, out, err = self.deckhand("hosts", "--mdm-off", "--csv")
         self.assertEqual(rc, 0, err)
         self.assertTrue(out.startswith("Name,"))
@@ -152,7 +152,7 @@ class V23(unittest.TestCase):
     def test_hosts_not_seen_filters_by_time(self):
         old = dict(OFF, seen_time="2020-01-01T00:00:00Z")
         new = dict(OFF, id=10, display_name="PC-0004", seen_time="2999-01-01T00:00:00Z")
-        self.route(E.hosts(500, status="offline", order_key="display_name", extra=[]), {"hosts": [old, new]})
+        self.route(E.hosts(500, status="offline", order_key="display_name", extra=[], end_users=True), {"hosts": [old, new]})
         rc, out, err = self.deckhand("hosts", "--not-seen", "7d")
         self.assertEqual(rc, 0, err)
         self.assertIn("PC-0003", out)

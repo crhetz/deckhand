@@ -28,7 +28,7 @@ MAC = dict(PC, id=8, display_name="MAC-0002", hardware_serial="SER456", platform
 class TuiSmokeTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="deckhand-tui-"))
-        hosts = "/api/v1/fleet/hosts?per_page=500&device_mapping=true&order_key=display_name"
+        hosts = "/api/v1/fleet/hosts?per_page=500&device_mapping=true&populate_end_users=true&order_key=display_name"
         self.fake = FakeFleet({
             ("GET", hosts): (200, {"hosts": [PC, MAC]}),
             ("GET", "/api/v1/fleet/hosts/identifier/SER123"): (200, {"host": PC}),

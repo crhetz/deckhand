@@ -77,7 +77,10 @@ class CancelCommands:
         for n in range(len(picked), 0, -1):
             a = picked[n - 1]
             what, name = item(a)
-            st, b = self.fleet.call("DELETE", E.host_upcoming_activity(h["id"], a.get("uuid") or ""),
+            if not a.get("uuid"):   # without an id the DELETE would 404 and look like "already gone"
+                failed.append((n, what, name, "Fleet's queue entry has no id, so it can't be canceled from here; cancel it on the host's page in Fleet"))
+                continue
+            st, b = self.fleet.call("DELETE", E.host_upcoming_activity(h["id"], a["uuid"]),
                                     label="Canceling %d of %d: %s" % (len(picked) - n + 1, len(picked), name))
             if 200 <= st < 300:
                 done.append((n, what, name, a is queue[0]))

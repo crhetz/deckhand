@@ -101,6 +101,7 @@ COMMANDS_SPEC = (
         (Opt("--list", "List the scripts it can run", short="-l"), Opt("--saved", "Only the fleet library", "text"),
          Opt("--label", "Every host in a label", "text"), Opt("--hosts-file", "Hosts listed in a file, one per line", "file"),
          Opt("--online-only", "Leave out hosts that are not online"), Opt("--parallel", "Runs at a time (default 8)", "number"),
+         Opt("--yes", "Skip the y/N for a read-only script (the card still shows)", short="-y"),
          Opt("--no-log", "Don't save the output")),
         (HOST, Arg("script", "script name or file", globs=("ps1", "sh"))), ("diag",)),
     Cmd("install", "Scripts on PCs", "Install a package on a host (asks first)",

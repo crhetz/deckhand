@@ -252,6 +252,55 @@ class GitopsTests(unittest.TestCase):
         self.assertIn("no terminal", out)
         self.assertEqual(self.remote_branches(), ["main"])
 
+    def test_name_in_pr_title_stops_before_anything(self):
+        self.stage("staging-n", {"title": "Thing (jd's PC only)", "body": "Faster."}, {"platforms/n.ps1": "n\n"})
+        rc, out = self.run_cli(["ship", "staging-n"], extra={"DECKHAND_PRIVATE_NAMES": "jd"})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("names a person or AI-chat context", out)
+        self.assertIn("PR title", out)
+        self.assertEqual(git(self.repo, "status", "--porcelain"), "")
+        self.assertEqual(self.remote_branches(), ["main"])
+
+    def test_ai_chat_link_in_pr_body_stops(self):
+        self.stage("staging-c", {"title": "C", "body": "Audit: https://claude.ai/artifact/abc"}, {"platforms/c.ps1": "c\n"})
+        rc, out = self.run_cli(["ship", "staging-c"])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("AI chat link", out)
+
+    def test_name_in_added_line_without_terminal_stops(self):
+        self.stage("staging-l", {"title": "L"}, {"platforms/l.ps1": "# 0.2 (jd, 2026-12-18): faster\nWrite-Output l\n"})
+        rc, out = self.run_cli(["ship", "staging-l"], extra={"DECKHAND_PRIVATE_NAMES": "jd"})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("Reword those lines", out)
+        self.assertEqual(self.remote_branches(), ["main"])
+        self.assertEqual(git(self.repo, "status", "--porcelain"), "")
+
+    @unittest.skipUnless(POSIX, "needs a pty")
+    def test_name_in_added_line_listed_then_no(self):
+        self.stage("staging-m", {"title": "M"}, {"platforms/m.ps1": "# 0.2 (jd, 2026-12-18): faster\nWrite-Output m\n"})
+        rc, out = self.run_cli(["ship", "staging-m"], answer="n", extra={"DECKHAND_PRIVATE_NAMES": "jd"})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("platforms/m.ps1:1", out)
+        self.assertIn("Ship these lines anyway?", out)
+        self.assertEqual(self.remote_branches(), ["main"])
+        self.assertEqual(git(self.repo, "status", "--porcelain"), "")
+        self.assertIn("text check", git(self.repo, "stash", "list"))
+
+    @unittest.skipUnless(POSIX, "needs a pty")
+    def test_name_in_added_line_yes_ships(self):
+        self.stage("staging-y", {"title": "Y"}, {"platforms/y.ps1": "# for jd\n"})
+        rc, out = self.run_cli(["ship", "staging-y"], answer="y|y", extra={"DECKHAND_PRIVATE_NAMES": "jd"})
+        self.assertEqual(rc, 0, out)
+        self.assertIn("Shipping with 1 flagged line(s)", out)
+        self.assertEqual(len([b for b in self.remote_branches() if b != "main"]), 1, out)
+
+    @unittest.skipUnless(POSIX, "needs a pty")
+    def test_clean_change_says_text_check_ok(self):
+        self.stage("staging-ok", {"title": "OK"}, {"platforms/ok.ps1": "# neutral\n"})
+        rc, out = self.run_cli(["ship", "staging-ok"], answer="y", extra={"DECKHAND_PRIVATE_NAMES": "jd"})
+        self.assertEqual(rc, 0, out)
+        self.assertIn("Text check: no names", out)
+
     def test_manifest_cannot_escape_repo(self):
         self.stage("staging-evil", {"title": "Evil", "delete": ["../../outside"]}, {})
         rc, out = self.run_cli(["ship", "evil"])

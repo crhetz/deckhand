@@ -1,5 +1,36 @@
 # Changelog
 
+## 2.5.0 (2026-12-18)
+One release for three changes that were staged but never released (2.4.1, 2.4.3, 2.4.4), plus the IdP user in the hosts list.
+
+### hosts: the IdP user
+- `deckhand hosts` (and the hosts panel in `deckhand tui`, which reads it) asks Fleet for each host's IdP user (`populate_end_users`, Fleet 4.96 and later; older Fleet ignores it).
+- The User column shows the IdP user first, then a device mapping that came from the IdP (`idp`, `mdm_idp_accounts`), and only then any other mapped email, such as a Chrome profile. Before, it could show a personal Chrome profile email.
+- The tui detail panel shows the IdP full name next to the user, and the hosts filter matches it. `--csv` gets a Full name column.
+- One `user_of`/`full_name_of` in render.py; the tui no longer keeps its own copy.
+
+### run --yes for read-only scripts
+- `deckhand run ... --yes` (or `-y`) skips the `[y/N]`, but only for a read-only script: a comment in it must say read-only, and its code must use nothing that changes a PC (Set-/Remove-/New-Item/Out-File and other changing cmdlets, .NET file or registry writes, reg add, schtasks /create, sc config, msiexec, rm, defaults write, launchctl load, redirects to a file, ...). Functions the script defines itself, Write-Host/Output, New-Object, Start-Sleep and Invoke-CimMethod Get* calls don't count. A library script is downloaded from each host's fleet and checked the same way.
+- When the check fails, it stops before anything runs (exit 2) and lists the reasons by line. It works on one host and on several.
+- With `--yes` the card still shows, a yellow "Confirmation skipped (--yes)" line replaces the question (also with -q), and every host's log records it. It works without a terminal, so scripts and other tools can run diagnostics. `cancel`, `install` and every other command that changes a PC still always ask.
+- `run --list`'s Kind column uses the same read-only rule, so "read-only" there means `--yes` will work.
+- Inside: the rule is in readonly.py (pure, no Fleet calls); the gate is commands/runguard.py.
+
+### ship and push: text check
+- `ship` and `push` keep people's names and AI-chat context out of the repo. New setting `private_names` (comma-separated, also `DECKHAND_PRIVATE_NAMES`; a team file can carry it). Built in, for everyone: chat links (claude.ai, chatgpt.com), session ids, "as we discussed", "in this thread", and AI assistant names.
+- A hit in the PR title or body (ship.json, apply.sh or `push "title"`) stops before the clone changes and says what to reword.
+- A hit in a line the change adds is listed as file:line with the word and why, then `Ship these lines anyway? [y/N]`. No, or no terminal, stops with nothing committed; the applied changes go to git stash as with any other stop. Yes ships and says so. A clean change prints one "Text check" line.
+- Names of 3 characters or fewer match only as written (so a short handle doesn't hit an upper-case domain); longer names ignore case. Host names, DOMAIN\user, $variables and hyphenated labels (jdoe-test) are not hits. Only added lines are checked; base64 blobs are not decoded.
+- Inside: new gitops/textcheck.py; pr.py calls it from ship, push and the step before the review card.
+
+### Fixes
+- `run`: a script whose last RESULT line says FAIL now counts as failed even when it exits 0. Before, one host gave exit 0, and several hosts could say "All N hosts finished cleanly" next to a "checks failed" row.
+- `csp`: when the PC's MDM answer has no status for the Get, it says so with the raw answer and exits 1, instead of printing "(no value)" and exiting 0. Any status but 200 exits 1, `--json` included.
+- `run A B` where B isn't a script now says the last word is the script and shows how to name two hosts (`run A,B`).
+- `run --hosts-file` checks the 50-host limit before looking up any host, instead of one Fleet call per line first.
+- `cancel`: a queued item without an id is reported as not canceled, instead of "finished or left the queue".
+- README: run on several hosts, cancel, diag as another name for run, and where run and cancel live.
+
 ## 2.4.2 (2026-12-17)
 - Pre-flight no longer blocks a ship on someone else's outage. When `fleetctl gitops --dry-run` fails only because one software package could not be downloaded from the vendor's server (EOF, timeout, connection reset or refused, DNS, 5xx or 429), and every other check passed, it says "Upstream download failed, not your change", shows the package, URL and error, tries that one URL again (one ranged GET) and asks y/N to go on.
 - Yes marks the dry run SKIPPED (shown in the summary and on the review card, never counted as passed) and adds a note to the PR body. The PR's own dry-run check runs again on GitHub.

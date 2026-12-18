@@ -63,14 +63,16 @@ class HostCommands:
             status = "offline"
             what.append("not seen for %s" % opts["--not-seen"])
         if not_seen is None:
-            path = E.hosts(limit, query=q or None, status=status or None, fleet_id=tid, order_key="display_name", extra=extra)
+            path = E.hosts(limit, query=q or None, status=status or None, fleet_id=tid, order_key="display_name", extra=extra,
+                           end_users=True)
             body = self.get(path, "Searching hosts", label="Searching hosts" + (" for " + q if q else ""))
         else:  # Fleet can't filter by last seen: read every offline host, keep the old ones
             from datetime import datetime, timezone
             cutoff = datetime.now(timezone.utc).timestamp() - not_seen
             hosts, page = [], 0
             while True:
-                got = self.get(E.hosts(500, query=q or None, status="offline", fleet_id=tid, order_key="display_name", extra=extra, page=page),
+                got = self.get(E.hosts(500, query=q or None, status="offline", fleet_id=tid, order_key="display_name", extra=extra, page=page,
+                                   end_users=True),
                                "Searching hosts", label="Reading offline hosts").get("hosts") or []
                 hosts += [h for h in got if _seen_before(h, cutoff)]
                 if len(got) < 500:
@@ -82,8 +84,8 @@ class HostCommands:
             return 0
         if opts.get("--csv"):
             rows = [[host_name(h), h.get("hardware_serial"), render.os_of(h), render.team_name(h), h.get("status"),
-                     h.get("seen_time"), render.user_of(h)] for h in body.get("hosts") or []]
-            self.emit(["Name", "Serial", "OS", "Fleet", "Status", "Last seen", "User"], rows, opts)
+                     h.get("seen_time"), render.user_of(h), render.full_name_of(h)] for h in body.get("hosts") or []]
+            self.emit(["Name", "Serial", "OS", "Fleet", "Status", "Last seen", "User", "Full name"], rows, opts)
             return 0
         desc = ("matching '%s' " % q if q else "") + ("in %s " % team_name if fleet else "") + ("(%s) " % status if status and not_seen is None else "") + \
             ", ".join(what)
