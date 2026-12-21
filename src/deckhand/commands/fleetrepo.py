@@ -240,7 +240,8 @@ class FleetRepoCommands:
                 if not out["platform"]:
                     del out["platform"]
             elif mt == "manual":
-                hosts = (self.get(E.label_hosts(x["id"]), "Reading the label's hosts", label="Reading hosts in %s" % x["name"]) or {}).get("hosts") or []
+                hosts = self.get_all(lambda pg, n: E.label_hosts(x["id"], pg, n), "hosts", "Reading the label's hosts",
+                                     label="Reading hosts in %s" % x["name"])   # every page: a cut list would drop hosts from the label
                 out.update(label_membership_type="manual", hosts=sorted(h.get("hostname") or h.get("display_name") for h in hosts))
             else:
                 self.ui.die("%s is a %s label; deckhand exports dynamic and manual labels only." % (x["name"], mt.replace("_", " ")),

@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import support
+from . import supportjobs
 from . import endpoints as E
 from .api import Fleet, FleetError, fleet_id_of
 
@@ -32,7 +33,7 @@ class Desk:
     def __init__(self, fleet: Fleet, sup: dict, logo=None, color="", team_name="", log_dir=None, key=None, jobs=None):
         self.fleet, self.sup, self.logo, self.color, self.team_name = fleet, sup, logo, color, team_name
         self.key = key or pysecrets.token_urlsafe(24)
-        self.jobs = jobs or support.Jobs(fleet, log_dir)
+        self.jobs = jobs or supportjobs.Jobs(fleet, log_dir)
         self.me = None
         self.last_ping = None
         self.lock = threading.Lock()
@@ -97,8 +98,11 @@ def make_handler(desk: Desk, port_ref):
             return True
 
         def _body(self):
-            n = int(self.headers.get("Content-Length") or 0)
-            if n > 10000:
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return None
+            if n < 0 or n > 10000:   # a negative length would read until the socket closes
                 return None
             try:
                 return json.loads(self.rfile.read(n) or b"{}")

@@ -68,6 +68,35 @@ class AdminCommands:
             u.dim("    " + line)
         u.check("ok" if p.returncode == 0 else "warn", "fleetctl debug", "exit %d (details above)" % p.returncode)
 
+    def _doctor_fleetctl_tokens(self):
+        """Token files: leftovers from a killed fx/preflight (removed now), and a token saved for good
+        in fleetctl's own ~/.fleet/config. Returns the number of warnings."""
+        from ..gitops import ctlconfig
+        u = self.ui
+        warns = 0
+        left = ctlconfig.leftovers(self.cfg)
+        if left:
+            gone = ctlconfig.sweep(self.cfg)
+            u.check("warn", "fleetctl token files", "%d left by a deckhand that was killed; removed %d" % (left, gone))
+            warns += 1
+        else:
+            u.check("ok", "fleetctl token files", "none left behind")
+        own = Path.home() / ".fleet" / "config"
+        try:
+            import yaml
+            ctx = (yaml.safe_load(own.read_text(encoding="utf-8")) or {}).get("contexts") or {}
+            saved = sorted(n for n, c in ctx.items() if isinstance(c, dict) and c.get("token"))
+        except FileNotFoundError:
+            saved = []
+        except Exception:  # unreadable or not YAML: say so, never print its content
+            u.check("warn", "~/.fleet/config", "could not read it to check for a saved token")
+            return warns + 1
+        if saved:
+            u.check("warn", "~/.fleet/config", "fleetctl keeps a Fleet token here for good (context %s); deckhand fx doesn't need it. "
+                    "Remove the token: line, or the file if you don't use fleetctl on its own" % ", ".join(saved))
+            warns += 1
+        return warns
+
     def c_doctor(self, args):
         self.parse(args, max_pos=0)
         u = self.ui
@@ -172,6 +201,7 @@ class AdminCommands:
             u.check("ok", "fleetctl", "%s (downloaded by preflight)" % fctl[-1].parent.name.replace("fleetctl-", ""))
         else:
             u.check("skip", "fleetctl", "preflight downloads it on first run")
+        warns += self._doctor_fleetctl_tokens()
         pwsh = shutil.which("pwsh")
         if pwsh:
             v = subprocess.run([pwsh, "-NoProfile", "-c", "$PSVersionTable.PSVersion.ToString()"], capture_output=True, text=True).stdout.strip()

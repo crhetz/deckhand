@@ -2,18 +2,22 @@
 
 `Fleet.call()` returns (status, parsed JSON or text). `Fleet.get()` & co. raise
 FleetError on anything but 2xx, with the same plain-English explanations as the bash
-version (fleet_fail). Never retries quietly: a failure is shown, not hidden.
+version (fleet_fail). Never retries quietly: a failure is shown, not hidden. The one retry is
+a 429 (Fleet turned the call away): it says so, waits Fleet's Retry-After (at most 60 s) and asks once more.
+Long lists are read page by page (get_all), never cut at the first page.
 """
 from __future__ import annotations
 
 import json
 import re
 import ssl
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
+from . import __version__
 from . import endpoints as E
 from . import secrets
 from .config import Config
@@ -33,6 +37,44 @@ class FleetError(Exception):
         self.hints = [h for h in hints if h]
         self.status = status
         self.reason = reason
+
+
+USER_AGENT = "deckhand/%s" % __version__
+RETRY_AFTER_MAX = 60      # seconds: the longest deckhand waits when Fleet answers 429
+PAGE = 500                # rows per page when deckhand reads a whole list
+MAX_ROWS = 50000          # a list longer than this is an error, never a silent cut
+
+
+class _Stats:
+    """Fleet calls in this process (every Fleet instance, every thread): for the -v summary line."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.reset()
+
+    def reset(self):
+        self.calls, self.secs, self.retries = 0, 0.0, 0
+
+    def add(self, secs, retried):
+        with self.lock:
+            self.calls += 1 + retried
+            self.secs += secs
+            self.retries += retried
+
+    def line(self):
+        return "Fleet: %d call%s, %.1f s%s" % (self.calls, "" if self.calls == 1 else "s", self.secs,
+                                              " (%d retried after 429)" % self.retries if self.retries else "")
+
+
+STATS = _Stats()
+
+
+def _retry_after(value):
+    """Seconds to wait from a Retry-After header (seconds only; Fleet sends seconds). 5 if missing."""
+    try:
+        return max(1, min(int(str(value).strip()), RETRY_AFTER_MAX))
+    except (TypeError, ValueError):
+        return 5
 
 
 TOKEN_HELP = ("Get one in Fleet: avatar > My account > Get API token",
@@ -97,6 +139,8 @@ class Fleet:
         self.token_source = "argument" if token else None
         self._opener = opener or urllib.request.build_opener(urllib.request.HTTPSHandler(context=ssl.create_default_context()))
         self._major = None
+        self._fleets = None          # the fleet list, read once per run
+        self._sleep = time.sleep     # tests replace it
 
     # --- token -----------------------------------------------------------------
     def token(self):
@@ -115,6 +159,7 @@ class Fleet:
         req = urllib.request.Request(url, data=data, method=method)
         req.add_header("Authorization", "Bearer " + self.token())
         req.add_header("Accept", "application/json")
+        req.add_header("User-Agent", USER_AGENT)   # so Fleet's logs show which calls came from deckhand
         if data is not None:
             req.add_header("Content-Type", "application/json")
         if self.ui:
@@ -124,13 +169,22 @@ class Fleet:
         def go():
             try:
                 with self._opener.open(req, timeout=timeout) as r:
-                    return r.status, r.read()
+                    return r.status, r.read(), None
             except urllib.error.HTTPError as e:
-                return e.code, e.read()
+                return e.code, e.read(), (e.headers or {}).get("Retry-After")
             except (urllib.error.URLError, OSError) as e:
-                return 0, str(getattr(e, "reason", e)).encode()
+                return 0, str(getattr(e, "reason", e)).encode(), None
 
-        status, raw = self.ui.spin(label, go) if self.ui else go()
+        status, raw, after = self.ui.spin(label, go) if self.ui else go()
+        retried = status == 429
+        if status == 429:
+            # Fleet turned the call away without doing it, so asking once more is safe. Said out loud, never quiet.
+            wait = _retry_after(after)
+            if self.ui:
+                self.ui.warn("Fleet asked deckhand to slow down (429). Trying once more in %ds." % wait)
+            self._sleep(wait)
+            status, raw, after = self.ui.spin(label, go) if self.ui else go()
+        STATS.add(time.time() - t0, retried)
         if self.ui:
             self.ui.debug("%s %s -> HTTP %03d in %ds" % (method, path, status, time.time() - t0))
         text = raw.decode("utf-8", "replace")
@@ -151,6 +205,21 @@ class Fleet:
 
     def post(self, path, what, body=None, **kw):
         return self.request("POST", path, what, body=body, **kw)
+
+    def get_all(self, make_path, key, what, label=None, per_page=PAGE, max_rows=MAX_ROWS):
+        """Every row of a paged Fleet list: make_path(page, per_page) -> path, rows under body[key].
+        Reads page after page until a short one. More than max_rows is an error: never a silent cut."""
+        out, page = [], 0
+        while True:
+            body = self.get(make_path(page, per_page), what, label=label) or {}
+            got = body.get(key) or []
+            out += got
+            if len(got) < per_page:
+                return out
+            page += 1
+            if len(out) >= max_rows:
+                raise FleetError("%s: more than %d rows; deckhand stopped reading." % (what, max_rows),
+                                 ["Narrow it down (a fleet, a label or a search)."])
 
     # --- errors ------------------------------------------------------------------
     def explain(self, what, status, body, hint_404=None):
@@ -195,8 +264,11 @@ class Fleet:
         return (body.get("policies") or []) + (body.get("inherited_policies") or [])  # Fleet 5 merges them into policies
 
     def list_fleets(self, label="Listing fleets"):
-        body = self.get(E.fleets(), "Listing fleets", label=label) or {}
-        return renamed(body, "fleets", "teams", [])
+        """The fleets, read once per run (a run looks them up by name more than once)."""
+        if self._fleets is None:
+            body = self.get(E.fleets(), "Listing fleets", label=label) or {}
+            self._fleets = renamed(body, "fleets", "teams", [])
+        return self._fleets
 
     # --- lookups -------------------------------------------------------------------
     def find_team(self, want):

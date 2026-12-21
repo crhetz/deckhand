@@ -14,7 +14,7 @@ import re
 import sys
 
 from . import config
-from .api import FleetError
+from .api import STATS, FleetError
 from .commands import ALIASES, COMMANDS
 from .commands.actions import ActionCommands
 from .commands.admin import AdminCommands
@@ -22,6 +22,9 @@ from .commands.base import Base
 from .commands.cancel import CancelCommands
 from .commands.desk import DeskCommands
 from .commands.fleetrepo import FleetRepoCommands
+from .commands.lintcmd import LintCommands
+from .commands.logs import LogCommands
+from .commands.fx import FxCommands
 from .commands.hosts import HostCommands
 from .commands.lookups import LookupCommands
 from .commands.questions import QuestionCommands
@@ -32,7 +35,7 @@ from .ui import UI, Abort
 __all__ = ["App", "main", "COMMANDS", "ALIASES"]
 
 
-class App(HostCommands, RunCommands, ActionCommands, CancelCommands, DeskCommands, QuestionCommands, LookupCommands, RepoCommands, FleetRepoCommands, AdminCommands, Base):
+class App(HostCommands, RunCommands, LintCommands, LogCommands, ActionCommands, CancelCommands, DeskCommands, QuestionCommands, LookupCommands, RepoCommands, FleetRepoCommands, FxCommands, AdminCommands, Base):
     """One deckhand run: settings, terminal, Fleet connection, and every c_<command>."""
 
 
@@ -43,6 +46,9 @@ def main(argv=None):
     i = 0
     while i < len(argv):
         a = argv[i]
+        if cmd == "fx":  # everything after fx belongs to fleetctl, untouched (its own -h, --debug, ...)
+            rest.extend(argv[i:])
+            break
         if a in ("-q", "--quiet"):
             opts["quiet"] = True
         elif a in ("-v", "--verbose"):
@@ -80,8 +86,17 @@ def main(argv=None):
         return 2
     app = App(ui, cfg)
     app.cmd = cmd
+    STATS.reset()
     try:
-        if "-h" in rest or "--help" in rest:
+        return _dispatch(app, ui, cmd, rest)
+    finally:
+        if ui.verbose and STATS.calls:
+            ui.debug(STATS.line())
+
+
+def _dispatch(app, ui, cmd, rest):
+    try:
+        if cmd != "fx" and ("-h" in rest or "--help" in rest):
             from .helptext import show
             show(app, cmd)
             return 0

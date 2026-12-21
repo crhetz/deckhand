@@ -1,5 +1,75 @@
 # Changelog
 
+## 2.7.0 (2026-12-21)
+### fx: fleetctl with your deckhand login
+- `deckhand fx <fleetctl command>` runs fleetctl (the version matching the server) with the token deckhand already keeps in the OS secret store, so fleetctl needs no login of its own. Everything after `fx` goes to fleetctl untouched, and fleetctl's exit code comes back.
+- Read-only commands (get, query, debug, generate-gitops, any `--dry-run`) run straight away. Anything else shows a card and asks `[y/N]` first (no terminal = refuse); wipe, reset, lock, user delete and hosts transfer say they can't be undone.
+- `gitops` and `apply` run only with `--dry-run`: real changes go through the repo (`ship`). `login`, `logout` (it would end the session behind your token), `config` (it prints or writes the token), `setup`, `preview`, `--config` and `--context` are refused.
+- Why there is a token file at all: fleetctl reads its API token only from its config file. It has no keychain support and no token environment variable for normal commands (fleetdm/fleet cmd/fleetctl/fleetctl/api.go clientFromCLI and config.go getConfigValue; the TOKEN variable only feeds `fleetctl config set`, which writes the file). Fleet issue #58470 asks for keychain support.
+- So deckhand writes that file only while fleetctl runs (`gitops/ctlconfig.py`, shared with the preflight dry run): one folder per run in `<cache_dir>/fleetctl-run`, owner-only (0700 and owned by you; Windows: inheritance removed), the file created new with 0600, no symlinks followed, passed through CONFIG/CONTEXT so its path is on no command line, zeroed and deleted when fleetctl exits, also on Ctrl-C or a closed terminal. A run killed outright is cleaned up by the next fx, preflight or doctor.
+- `doctor` reports leftover token files (and removes them) and warns when fleetctl's own `~/.fleet/config` keeps a token for good.
+
+### run --yes runs the text it checked
+- With `--yes`, a library script is now sent as the text that passed the read-only check (per fleet), not by name. Before, Fleet ran whatever copy it had at that moment, so an edit made in Fleet between the check and the run would have run unchecked. Over 10,000 characters (Fleet's limit for sent text; saved scripts may be longer) `--yes` refuses and says to answer the y/N instead. Without `--yes` nothing changes: Fleet runs its saved copy by name.
+
+### lint: check a script before it goes to a PC
+- `deckhand lint <script>` checks a .ps1 or .sh file without calling Fleet: its size against Fleet's 10,000-character limit (aim under 9,500), the read-only check `run --yes` uses (with every reason), the header line, and for a diag the RESULT line, check lines and `exit 1`. It prints in the diag format and exits 1 on any FAIL. A name alone is looked up in the diag folder.
+- `--split` cuts a diag that is too big into parts at its section calls (`Out-Section 'Title'`). Each part keeps the setup code and the RESULT block and is checked again. `--strip` writes a copy without comment lines and blank lines. Neither overwrites a file.
+- When a run's output fills Fleet's 10,000 characters, the warning says the start is missing and points to `lint --split`.
+
+### --dry-run
+- `run`, `install`, `cancel` and `move` take `--dry-run`: the card shows, then deckhand stops. It asks nothing and sends nothing, so it also works without a terminal.
+
+### Several hosts everywhere
+- `install`, `cancel` and `move` take hosts the way `run` does: `A,B`, `--label`, `--hosts-file`. The same rules apply: every name must be found exactly, duplicates are dropped, and one command reaches at most 50 hosts.
+- `install` on several hosts checks each host's own offer, leaves out (and names) hosts without the package, asks one `[y/N]`, and queues each install without waiting. The log lists every host.
+- `cancel` on several hosts reads each queue, shows one card with a line per host, asks one `[y/N]`, and cancels last first on each.
+
+### run --wait-busy
+- When Fleet answers "A script is already running on this host" (409; a PC in setup can be busy for 20 minutes or more), `run --wait-busy 30m` asks again once a minute until the time is up (1m to 2h). Without it, the error now says how to wait.
+
+### logs
+- `deckhand logs` lists what deckhand saved, newest first: runs with their RESULT line, installs, moves, ship and push. `deckhand logs <host> --last` prints the newest one. `--open` opens the folder. It reads files only.
+
+### Smaller
+- `-v` ends with one line: `Fleet: N calls, X s` (and how many were retried after 429).
+- New `tidy_layout` setting: folders of your own at the top of the root (comma-separated) that `tidy` counts as part of the layout.
+- README: a Safety section on what asks, what `--yes` and `--dry-run` do, and the 50-host limit.
+
+### Inside
+- Choosing hosts is one module, `commands/targets.py`, shared by run, move, install and cancel.
+- CI uses actions/checkout v5 and setup-python v6 (Node 24).
+- The test fake Fleet can send response headers and answer PUT and PATCH. A test checks that `serve` answers a bad Content-Length with a 400 at once.
+
+## 2.6.0 (2026-12-19)
+### run --yes: a stricter read-only check
+- `run --yes` skips the y/N only for scripts that pass the read-only check, and that check now catches much more:
+  - PowerShell aliases that change things (`ri`, `del`, `rd`, `kill`, `spps`, `ni`, `sc`, `start` and others).
+  - Code run from text: `iex`/`Invoke-Expression`, `[scriptblock]::Create`, `cmd /c`, nested `powershell -enc`/`-Command`.
+  - `& 'Remove-Item'` and `& "...\shutdown.exe"`: the quoted command is checked on its own. `& $scriptblock` still passes; that code is in the script and checked already.
+  - .NET and WMI methods: `.Delete()`, `.Kill()`, `.Terminate()`, `.Reboot()` and others.
+  - `Tee-Object`.
+  - Shell: `rm` after `$(`, `xargs`, `then` and `do`; `find -delete`, `sed -i`, `sh -c`, `eval`, `osascript`, `python -c`, `curl -o`, `wget`, plus `diskutil`, `tmutil` and `security` changes.
+- A `-MethodName Get...` call now clears only that call, not every other call on the line.
+- None of the 64 scripts in the diag folder changed Kind. It is still a careful reading of the text, not proof.
+
+### move: hosts to another fleet
+- `deckhand move <host>... --fleet <name|unassigned>` does what `fleetctl hosts transfer` and the Hosts page's Transfer do: one card, one `[y/N]` (Enter = no, no terminal = refuse) and a log file. Hosts already in that fleet are left alone. At most 50 hosts.
+
+### Lighter and complete Fleet reads
+- Long lists are read page by page, so none stops at the first page: a label's hosts (`run --label`, `ask --label`, `labels <name>`, `export` of a manual label) and the DEX host list. Before, a label over 500 hosts was cut short; an export of such a manual label would have dropped hosts from it when shipped. A list over 50,000 rows is an error, never a cut.
+- `software <name>` reads every version's count from the title's own page: 1 call instead of 1 per version (Google Chrome: 2 calls instead of 15). Fleet refreshes these counts about hourly, so a number can lag a live count by a PC or two. When the page has no counts (older Fleet), it counts each version as before.
+- The fleet list is read once per run.
+- When Fleet answers 429 (too many requests), deckhand says so, waits Fleet's Retry-After (at most 60 s) and asks once more. That is the only retry.
+- Every call sends `User-Agent: deckhand/<version>`, so Fleet's logs show which calls came from deckhand.
+
+### tidy: old fleetctl downloads
+- `tidy` lists fleetctl downloads other than the server's version and the newest (about 100 MB each), and `--apply` moves them to the Trash.
+
+### Inside
+- `run.py` split: picking the script is in `runscripts.py`. `support.py` split: the background runs are in `supportjobs.py`. Both are now under 400 lines.
+- `serve`: a missing, broken or negative Content-Length gets a 400 answer. Before, a negative one made the server wait for the connection to close.
+
 ## 2.5.1 (2026-12-18)
 ### run picks the right script first time
 - A script name now picks one script whenever the name allows it, instead of asking. Strongest rule first: the exact file name (with or without .ps1/.sh; case, spaces, - and _ ignored); the main script (the name with only a verb in front and nothing after it but "Diag", so `setuprecorder` runs `Get-...SetupRecorderDiag.ps1`, not `...SetupRecorderStop.ps1`); the only read-only match; the script picked from the list the last time the same name matched several (kept in `<cache_dir>/run-picks.json`).

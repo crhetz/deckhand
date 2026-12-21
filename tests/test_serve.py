@@ -14,7 +14,7 @@ from unittest import mock
 
 from fakefleet import FakeFleet
 
-from deckhand import cli, config, serve, support
+from deckhand import cli, config, serve, support, supportjobs
 from deckhand.api import Fleet
 
 H = "/api/v1/fleet/hosts"
@@ -181,7 +181,7 @@ class ServerTests(unittest.TestCase):
         cfg = config.load(env={"DECKHAND_FLEET_URL": self.fake.url, "DECKHAND_CONFIG": str(Path(self.tmp) / "none.json")})
         self.fleet = Fleet(cfg, token="tok")
         sup = support.load(write(self.tmp, SUP))
-        jobs = support.Jobs(self.fleet, Path(self.tmp) / "logs", sleep=lambda s: None, poll_s=0, max_s=5)
+        jobs = supportjobs.Jobs(self.fleet, Path(self.tmp) / "logs", sleep=lambda s: None, poll_s=0, max_s=5)
         self.desk = serve.Desk(self.fleet, sup, key="k3y", jobs=jobs)
         self.srv = serve.Server(self.desk)
         import threading
@@ -218,6 +218,17 @@ class ServerTests(unittest.TestCase):
                 return j
             time.sleep(0.05)
         self.fail("job did not finish")
+
+    def test_bad_content_length_is_400_at_once(self):
+        import http.client
+        for n in ("-1", "abc"):
+            c = http.client.HTTPConnection("127.0.0.1", self.srv.port, timeout=5)
+            c.putrequest("POST", "/api/run")
+            c.putheader("X-Deckhand-Key", "k3y")
+            c.putheader("Content-Length", n)
+            c.endheaders()
+            self.assertEqual(c.getresponse().status, 400, n)
+            c.close()
 
     def test_page_and_guards(self):
         s, page = self.call("/", key=None)

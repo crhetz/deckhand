@@ -109,6 +109,21 @@ class Base:
         except FleetError as e:
             self.fail(e)
 
+    def dry_stop(self):
+        """After the card: with --dry-run, say nothing was sent and stop (True). It never asks, so it
+        also works without a terminal."""
+        if getattr(self, "dry", False):
+            self.ui.info("Dry run: that is what would happen. Nothing was sent to Fleet.")
+            return True
+        return False
+
+    def get_all(self, make_path, key, what, label=None):
+        """Every row of a paged Fleet list (Fleet.get_all), or stop with the error."""
+        try:
+            return self.fleet.get_all(make_path, key, what, label=label)
+        except FleetError as e:
+            self.fail(e)
+
     def resolve(self, ident):
         """Finds one host or stops with a clear message (several matches are listed, never guessed)."""
         if not ident:

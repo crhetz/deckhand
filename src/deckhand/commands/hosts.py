@@ -209,8 +209,8 @@ class HostCommands:
     def label_hosts(self, name, js):
         lab = self.find_label(name)
         lid, lname = lab["id"], lab["name"]
-        body = self.get(E.label_hosts(lid), "Listing hosts in %s" % lname,
-                        label="Loading hosts in %s" % lname)
+        body = {"hosts": self.get_all(lambda pg, n: E.label_hosts(lid, pg, n), "hosts", "Listing hosts in %s" % lname,
+                                      label="Loading hosts in %s" % lname)}
         if js:
             self.out(json.dumps(body))
             return 0

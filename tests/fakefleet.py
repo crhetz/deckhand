@@ -1,7 +1,8 @@
 """A tiny fake Fleet API for tests (http.server on localhost, plain HTTP).
 
 Routes are a dict {(method, path): (status, json_body)}, or (fn, None) where fn(fake) returns
-(status, json_body), for answers that change after an earlier request. Requests are recorded so tests
+(status, json_body), for answers that change after an earlier request. A route may add a third item,
+a dict of response headers (e.g. {"Retry-After": "2"}). Requests are recorded so tests
 can check headers (the token goes in Authorization, never the URL).
 """
 import json
@@ -22,17 +23,20 @@ class FakeFleet:
                 fake.requests.append((self.command, self.path, dict(self.headers), body))
                 default = (200, {"version": "4.96.0"}) if (self.command, self.path) == ("GET", "/api/v1/fleet/version") else \
                     (404, {"message": "Resource Not Found"})  # deckhand asks the version to pick Fleet 4 or 5 paths
-                status, payload = fake.routes.get((self.command, self.path), default)
-                if callable(status):  # a route can be a function of the requests so far: (fn, None)
-                    status, payload = status(fake)
+                route = fake.routes.get((self.command, self.path), default)
+                if callable(route[0]):  # a route can be a function of the requests so far: (fn, None)
+                    route = route[0](fake)
+                status, payload, extra = (tuple(route) + ({},))[:3]
                 raw = json.dumps(payload).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(raw)))
+                for k, v in (extra or {}).items():
+                    self.send_header(k, v)
                 self.end_headers()
                 self.wfile.write(raw)
 
-            do_GET = do_POST = do_DELETE = _do
+            do_GET = do_POST = do_DELETE = do_PUT = do_PATCH = _do
 
             def log_message(self, *a):
                 pass

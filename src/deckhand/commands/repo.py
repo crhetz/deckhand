@@ -7,6 +7,8 @@ import sys
 from pathlib import Path
 
 from .. import config
+from .. import endpoints as E
+from ..api import FleetError
 
 
 class RepoCommands:
@@ -60,12 +62,23 @@ class RepoCommands:
             self.ui.die("%s is not there." % chk, "Fix \"check_script\" in %s, or run: deckhand preflight" % config.config_path())
         return subprocess.call([sys.executable, str(chk), *args])
 
+    def _server_fleetctl(self):
+        """The fleetctl version tidy keeps besides the newest: the server's. Fleet not answering is said
+        (tidy then keeps the newest only), never hidden."""
+        try:
+            v = str((self.fleet.get(E.VERSION, "Reading Fleet's version", label="Checking Fleet's version") or {}).get("version") or "")
+        except FleetError as e:
+            self.ui.info("Could not ask Fleet its version (%s); tidy keeps the newest fleetctl only." % e)
+            return ()
+        return (v.split("+")[0].lstrip("v"),) if v else ()
+
     def c_tidy(self, args):
         from .. import tidy
         opts, _ = self.parse(args, max_pos=0)
         apply = opts.get("--apply")
         root = os.environ.get("DECKHAND_ROOT", str(Path(self.cfg.repo).parent))
-        rc, plan = tidy.report(root, Path(self.cfg.repo).name)
+        rc, plan = tidy.report(root, Path(self.cfg.repo).name, Path(self.cfg.tools_dir) / "bin", self._server_fleetctl(),
+                               tidy.extra_names(self.cfg.tidy_layout))
         if not apply:
             return rc
         nm = sum("move" in i for i in plan)

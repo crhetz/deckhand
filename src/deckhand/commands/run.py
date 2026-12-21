@@ -13,21 +13,22 @@ from pathlib import Path
 
 from .. import render
 from .. import endpoints as E
-from .. import readonly
-from .. import scriptmatch
-from ..api import Fleet, FleetError
-from ..ui import duration, is_terminal, size
-from .base import host_info
+from ..api import Fleet, FleetError, error_reason
+from ..ui import duration
+from .hosts import _duration
 from .runguard import RunGuard
+from .runscripts import ScriptChooser
+from .targets import MAX_HOSTS, Targets, names as _names, split_names  # noqa: F401 - MAX_HOSTS kept for callers
 
 PARALLEL = 8        # runs at a time on several hosts (--parallel)
+BUSY_RETRY_S = 60   # --wait-busy: one try a minute
+MAX_WAIT_BUSY = 2 * 3600
 MAX_PARALLEL = 20
-MAX_HOSTS = 50      # one run reaches at most this many hosts; bigger groups belong in Fleet's batch run
 SHOW_HOSTS = 15     # hosts listed on the confirmation card
 SKIPPED_NOTE = "confirmation skipped (--yes): the script passed the read-only check"
 
 
-class RunCommands(RunGuard):
+class RunCommands(RunGuard, ScriptChooser, Targets):
     # ======================================================================== run (also: diag)
     def c_run(self, args):
         """deckhand run <host> [name|file]: one command for every script. A real file path runs that file;
@@ -37,6 +38,12 @@ class RunCommands(RunGuard):
         opts, pos = self.parse(args)
         saved, log, list_ = opts.get("--saved", ""), not opts.get("--no-log"), opts.get("--list")
         yes = bool(opts.get("--yes"))
+        self.dry = bool(opts.get("--dry-run"))
+        self.wait_busy = 0
+        if opts.get("--wait-busy"):
+            self.wait_busy = _duration(opts["--wait-busy"]) or 0
+            if not 60 <= self.wait_busy <= MAX_WAIT_BUSY:
+                self.ui.usage_die("--wait-busy takes a time from 1m to 2h, like 30m.", "Run: deckhand run --help")
         label, hfile, online_only = opts.get("--label", ""), opts.get("--hosts-file", ""), opts.get("--online-only")
         par = int(opts.get("--parallel", str(PARALLEL)))
         if not 1 <= par <= MAX_PARALLEL:
@@ -50,7 +57,7 @@ class RunCommands(RunGuard):
             hostw, want = pos[:-1], (pos[-1] if pos else "")
         else:
             hostw, want = pos[:-1] if len(pos) > 1 else pos, (pos[-1] if len(pos) > 1 else "")
-        idents = [w.strip() for x in hostw for w in x.split(",") if w.strip()]
+        idents = split_names(hostw)
         if want and saved:
             self.ui.usage_die("Give a script name or --saved, not both.", "Run: deckhand run --help")
         want = want or saved
@@ -84,186 +91,6 @@ class RunCommands(RunGuard):
         return self.run_on_hosts(hosts, it.get("path", ""), "" if it.get("path") else it["name"], log,
                                  it.get("does", ""), skipped, par, yes)
 
-    def gather_hosts(self, idents, label, hfile, online_only):
-        """Hosts named on the command line, in a label and in a hosts file, each found exactly
-        (an ambiguous name stops the whole run), duplicates dropped. Returns (hosts, skipped offline)."""
-        hosts = [self.resolve(i) for i in idents]
-        if hfile:
-            try:
-                lines = Path(os.path.expanduser(hfile)).read_text(encoding="utf-8-sig").splitlines()
-            except OSError as e:
-                self.ui.die("Could not read %s: %s" % (hfile, e.strerror or e))
-            names = [ln.split("#", 1)[0].strip() for ln in lines]
-            names = [n for n in names if n]
-            if not names:
-                self.ui.die("%s lists no hosts." % hfile, "One host name or serial per line; # starts a comment.")
-            distinct = {n.lower() for n in names} | {i.lower() for i in idents}
-            if len(distinct) > MAX_HOSTS:   # say so before looking up every line, one Fleet call each
-                self.ui.die("%s and the command line name %d hosts; deckhand runs a script on at most %d at once." % (hfile, len(distinct), MAX_HOSTS),
-                            "Split the file, or use Fleet's batch run (Scripts page) for a whole fleet.")
-            hosts += [self.resolve(n) for n in names]
-        if label:
-            lab = self.find_label(label)
-            rows = self.get(E.label_hosts(lab["id"]), "Listing hosts in %s" % lab["name"],
-                            label="Loading hosts in %s" % lab["name"]).get("hosts") or []
-            if not rows:
-                self.ui.die("%s has no hosts." % lab["name"], "See it: deckhand labels \"%s\"" % lab["name"])
-            hosts += [host_info(r) for r in rows if r.get("id")]
-        seen, uniq = set(), []
-        for h in hosts:
-            if h["id"] not in seen:
-                seen.add(h["id"])
-                uniq.append(h)
-        skipped = [h for h in uniq if h["status"] != "online"] if online_only else []
-        uniq = [h for h in uniq if h not in skipped]
-        if len(uniq) > MAX_HOSTS:
-            self.ui.die("That is %d hosts; deckhand runs a script on at most %d at once." % (len(uniq), MAX_HOSTS),
-                        "Use a smaller label or list, or --online-only. For a whole fleet, use Fleet's batch run (Scripts page).")
-        kinds = {_os_kind(h) for h in uniq}
-        if len(kinds) > 1:
-            self.ui.die("These hosts mix Windows and Mac/Linux; one script can't run on both.",
-                        "Windows: %s" % _names([h for h in uniq if _os_kind(h) == "windows"]),
-                        "Mac/Linux: %s" % _names([h for h in uniq if _os_kind(h) != "windows"]),
-                        "Run them in two goes.")
-        return uniq, skipped
-
-    def choose_script(self, hosts, want, saved):
-        """The script to run on these hosts (all one platform): a name matched in the diag folder and
-        the hosts' fleet libraries, or picked from a list. A library script must be in every host's
-        fleet; when it isn't, the hosts that can't run it are named and nothing runs."""
-        h, many = hosts[0], len(hosts) > 1
-        fleets = sorted({x["team"] for x in hosts})
-        where = "%s's library" % fleets[0] if len(fleets) == 1 else "the libraries of %s" % ", ".join(fleets)
-        items = self.script_items(hosts, diag=not saved)
-        if saved and not items:
-            self.ui.die("No saved scripts for %s in %s." % (h["platform"], where), "See them: deckhand scripts --fleet \"%s\"" % fleets[0])
-        if not items:
-            self.ui.die("No scripts for %s: none in %s and none in %s." % (h["platform"], self.cfg.diag_dir, where),
-                        "Put .ps1 or .sh files in the diag folder (diag_dir / DECKHAND_DIAG_DIR), or give a file path.")
-        first = "deckhand run %s" % (h["name"] if not many else "%s,..." % h["name"])
-        if want:
-            it = self.match_script(items, want, h["name"])
-        else:
-            it = self.pick("Which script?", items, _script_line,
-                           usage=("Which script?", "%s <name>   or   deckhand run %s --list" % (first, h["name"])))
-        if it["from"] == "diag":
-            desc = it["desc"] if it["desc"] != "-" else ""
-            if it["kind"] == "changes PC":
-                desc = (desc + "  " if desc else "") + "%s(changes the PC)%s" % (self.ui.YEL, self.ui.R)
-            return {"path": it["path"], "does": desc}
-        lacking = [x for x in hosts if x["team"] not in it["fleets"]]
-        if lacking:
-            self.ui.die("%s is not in the library of every host's fleet; nothing ran." % it["name"],
-                        "Missing for: %s" % ", ".join("%s (%s)" % (x["name"], x["team"]) for x in lacking),
-                        "Run those separately, or add the script to their fleet.")
-        return {"name": it["name"]}
-
-    def match_script(self, items, want, host):
-        """One script for a name (scriptmatch rules), or a list best first; a pick from the list is
-        remembered for the next time the same name matches several."""
-        hits = scriptmatch.matches(items, want)
-        if not hits:
-            close = scriptmatch.suggest(items, want)
-            self.ui.die("No script matches '%s'." % want,
-                        ("Did you mean: %s" % ", ".join(close)) if close else "See them: deckhand run %s --list" % host,
-                        "The last word is the script. Several hosts and no script? Join them with commas: deckhand run %s,%s"
-                        % (host, want))
-        picks = scriptmatch.Picks(self.cfg.cache_dir)
-        it, why = scriptmatch.choose(hits, want, picks.get(want))
-        if it:
-            others = [x["name"] for x in hits if x is not it]
-            if others:
-                self.ui.info("'%s' -> %s  %s(%s; also matches %s)%s" % (want, it["name"], self.ui.D, why, ", ".join(others[:4])
-                                                                     + (", ..." if len(others) > 4 else ""), self.ui.R))
-                self.ui.hint("For another one, give more of its name: deckhand run %s %s" % (host, self.short_name(items, others[0])))
-            return it
-        hits = scriptmatch.ordered(hits, want)
-        if not is_terminal(self.ui.stdin):
-            names = [x["name"] for x in hits]
-            self.ui.die("'%s' matches more than one script (%d): %s%s" % (want, len(names), ", ".join(names[:8]), ", ..." if len(names) > 8 else ""),
-                        "Use more of the name.")
-        self.ui.info("'%s' matches %d of them:" % (want, len(hits)))
-        it = self.pick("Which script?", hits, _script_line, default=1)
-        picks.put(want, it["name"])
-        return it
-
-    @staticmethod
-    def short_name(items, name):
-        """The shortest thing to type that picks name: without its verb if that is enough, else its full stem."""
-        for cand in (_short(name), re.sub(r"\.(ps1|sh)$", "", name, flags=re.I)):
-            it, _ = scriptmatch.choose(scriptmatch.matches(items, cand), cand)
-            if it and it["name"] == name:
-                return cand
-        return name
-
-    def script_items(self, hosts=None, diag=True):
-        """What deckhand run can run: the diag folder and the fleet libraries (the hosts' fleets, or the
-        default fleet with no host), as dicts with name, from, kind, desc (path for diag files, fleets for
-        library scripts). With hosts, only scripts for their platform (.ps1 on Windows, .sh elsewhere)."""
-        if isinstance(hosts, dict):
-            hosts = [hosts]
-        items = []
-        if diag:
-            items += [{"name": os.path.basename(r[0]), "path": r[0], "from": "diag", "kind": r[3], "desc": r[2]} for r in self.diag_rows()]
-        if hosts:
-            teams = list({x["team_id"]: x["team"] for x in hosts}.items())
-        elif self.cfg.default_fleet:
-            teams = [self.fleet.find_team(self.cfg.default_fleet)]
-        else:
-            teams = []
-        lib = {}
-        for tid, tname in teams:
-            body = self.get(E.scripts(tid), "Listing scripts in %s" % tname, label="Loading scripts in %s" % tname)
-            for s in body.get("scripts") or []:
-                if s.get("name"):
-                    lib.setdefault(s["name"], []).append(tname)
-        items += [{"name": n, "from": "fleet", "kind": "-", "desc": "%s library" % ", ".join(t), "fleets": t} for n, t in lib.items()]
-        if hosts:
-            ext = ".ps1" if hosts[0]["platform"] == "windows" else ".sh"
-            items = [x for x in items if x["name"].lower().endswith(ext)]
-        return items
-
-    def list_scripts(self, ident):
-        h = self.resolve(ident) if ident else None
-        items = self.script_items(h)
-        if not items:
-            self.ui.die("No scripts in %s%s." % (self.cfg.diag_dir, " or %s's library" % h["team"] if h else ""),
-                        "Put .ps1 or .sh files there (diag_dir / DECKHAND_DIAG_DIR), or set default_fleet to list a fleet library.")
-        if h:
-            self.ui.header("Scripts %s can run  %s(%s)%s" % (h["name"], self.ui.D, h["platform"], self.ui.R))
-        render.table(["Name", "From", "Kind", "What it does"],
-                     [[x["name"], "diag folder" if x["from"] == "diag" else "fleet", x["kind"], x["desc"]] for x in items])
-        return 0
-
-    def script_text(self, file, hosts):
-        """Checks a script file before the card: right kind for every host, not empty, UTF-8 text, and
-        within Fleet's 10,000-character limit for ad-hoc scripts. Returns (text, size)."""
-        u, base = self.ui, os.path.basename(file)
-        if not file.endswith((".ps1", ".sh")):
-            u.die("Fleet runs .ps1 (Windows) and .sh (Mac/Linux) scripts, not %s." % base)
-        want_win = file.endswith(".ps1")
-        wrong = [h for h in hosts if (h["platform"] == "windows") != want_win]
-        if wrong and len(hosts) == 1:
-            h = wrong[0]
-            if want_win:
-                u.die("%s is %s; a .ps1 script needs a Windows host." % (h["name"], h["platform"]))
-            u.die("%s is Windows; a .sh script needs a Mac or Linux host." % h["name"])
-        if wrong:
-            u.die("A %s script needs %s hosts; these are not: %s" % (
-                ".ps1" if want_win else ".sh", "Windows" if want_win else "Mac or Linux",
-                ", ".join("%s (%s)" % (h["name"], h["platform"]) for h in wrong)), "Nothing ran.")
-        nbytes = os.path.getsize(file)
-        if nbytes == 0:
-            u.die("%s is empty." % file)
-        try:
-            text = Path(file).read_text(encoding="utf-8-sig")
-        except UnicodeDecodeError:
-            u.die("Could not read %s as UTF-8 text." % file)
-        if len(text) > 10000:
-            u.die("%s is %d characters; Fleet runs at most 10,000 in an ad-hoc script." % (base, len(text)),
-                  "Trim it, or add it as a saved script in the repo and run it by name: deckhand run <host> <name>")
-        return text, size(nbytes)
-
     def _shown(self, file):
         home = str(Path.home())
         if file and os.path.abspath(file).startswith(home + os.sep):
@@ -279,8 +106,7 @@ class RunCommands(RunGuard):
             label = os.path.basename(file)
         else:
             text, label, kind = "", saved, "saved script in %s" % h["team"]
-        if yes:
-            self.must_be_read_only(label, text, saved, [h])
+        pinned = self.must_be_read_only(label, text, saved, [h]) if yes else {}
 
         u_quiet, u.quiet = u.quiet, False  # the confirmation card always shows, even with -q: it is the safety check
         u._e("")
@@ -293,6 +119,9 @@ class RunCommands(RunGuard):
         if h["status"] != "online":
             u.warn("%s is %s. Fleet may refuse, or the run may time out." % (h["name"], h["status"]))
         u.err.write("\n")
+        if self.dry_stop():
+            u.quiet = u_quiet
+            return 0
         ok = self.go_ahead("Run it on %s now?" % h["name"], yes)
         u.quiet = u_quiet
         if not ok:
@@ -301,9 +130,10 @@ class RunCommands(RunGuard):
 
         t0 = time.time()
         try:
-            r = self.fleet.request("POST", E.SCRIPT_RUN_SYNC, "Running the script on %s" % h["name"], body=_run_body(h, text, saved),
-                                   timeout=330, label="Running on %s %s(Fleet waits up to 5 min)%s" % (h["name"], u.D, u.R))
+            r = self._post_when_free(h, text, saved, pinned)
         except FleetError as e:
+            if busy(e.status, e.reason):
+                u.hint("Wait for it: add --wait-busy 30m (deckhand retries each minute).")
             if saved and e.status == 404:
                 self.ui.die("Running %s: not found (404)." % saved,
                             "No script named '%s' in %s. List them: deckhand scripts --fleet \"%s\"" % (saved, h["team"], h["team"]))
@@ -312,6 +142,21 @@ class RunCommands(RunGuard):
             u.warn("Cancelled. The script may still run. Check the host's Activity in Fleet: %s" % self.cfg.host_url(h["id"]))
             return 130
         return self.show_result(h, label, r, int(time.time() - t0), log, note=SKIPPED_NOTE if yes else "")[0]
+
+    def _post_when_free(self, h, text, saved, pinned=None):
+        """POST the run; with --wait-busy, a busy host is asked again each minute until the time is up."""
+        u = self.ui
+        deadline = time.time() + getattr(self, "wait_busy", 0)
+        while True:
+            try:
+                return self.fleet.request("POST", E.SCRIPT_RUN_SYNC, "Running the script on %s" % h["name"], body=_run_body(h, text, saved, pinned),
+                                          timeout=330, label="Running on %s %s(Fleet waits up to 5 min)%s" % (h["name"], u.D, u.R))
+            except FleetError as e:
+                if not (busy(e.status, e.reason) and time.time() + BUSY_RETRY_S < deadline):
+                    raise
+                left = int((deadline - time.time()) // 60)
+                u.info("%s is still running another script. Trying again in a minute (%d min left; Ctrl+C stops)." % (h["name"], left))
+                u.spin("Waiting for %s" % h["name"], time.sleep, BUSY_RETRY_S)
 
     def run_on_hosts(self, hosts, file, saved, log, desc="", skipped=(), par=PARALLEL, yes=False):
         """Runs one script on several hosts: one card listing them all, one [y/N], then up to par runs
@@ -324,8 +169,7 @@ class RunCommands(RunGuard):
         else:
             fleets = sorted({h["team"] for h in hosts})
             text, label, kind = "", saved, "saved script in %s" % ", ".join(fleets)
-        if yes:
-            self.must_be_read_only(label, text, saved, hosts)
+        pinned = self.must_be_read_only(label, text, saved, hosts) if yes else {}
 
         u_quiet, u.quiet = u.quiet, False
         u._e("")
@@ -348,6 +192,9 @@ class RunCommands(RunGuard):
         if skipped:
             u.info("Left out (not online): %s" % _names(skipped))
         u.err.write("\n")
+        if self.dry_stop():
+            u.quiet = u_quiet
+            return 0
         ok = self.go_ahead("Run it on these %d hosts now?" % n, yes)
         u.quiet = u_quiet
         if not ok:
@@ -368,7 +215,12 @@ class RunCommands(RunGuard):
                 with lock:
                     started.add(h["id"])
                 t0 = time.time()
-                st, body = worker.call("POST", E.SCRIPT_RUN_SYNC, _run_body(h, text, saved), timeout=330)
+                deadline = t0 + self.wait_busy
+                while True:
+                    st, body = worker.call("POST", E.SCRIPT_RUN_SYNC, _run_body(h, text, saved, pinned), timeout=330)
+                    if not (busy(st, error_reason(body)) and time.time() + BUSY_RETRY_S < deadline):
+                        break
+                    time.sleep(BUSY_RETRY_S)
                 done_q.put((h, st, body, int(time.time() - t0)))
 
         for _ in range(min(par, n)):
@@ -455,7 +307,8 @@ class RunCommands(RunGuard):
             u.dim("(no output)")
         self.rule()
         if len(output) >= 10000:
-            u.dim("Fleet keeps only the last 10,000 characters of output.")
+            u.warn("The start of the output is missing: Fleet keeps only the last 10,000 characters.")
+            u.hint("Split the script into parts that each print less: deckhand lint --split %s" % label)
         took = " in %s" % duration(secs)
         who = "%s: " % h["name"] if title else ""
         broken = failed = False
@@ -493,28 +346,6 @@ class RunCommands(RunGuard):
             u.dim("  Saved: %s" % logf)
         return (0 if (not broken and not failed and code == 0) else 1), short, logf
 
-    # ======================================================================== diag
-    def diag_rows(self):
-        d = Path(self.cfg.diag_dir)
-        rows = []
-        if not d.is_dir():
-            return rows
-        files = sorted(d.glob("*.ps1")) + sorted(d.glob("*.sh"))
-        for f in files:
-            if not f.is_file():
-                continue
-            short = re.sub(r"^(Get|Test|Invoke)-", "", f.stem)
-            try:
-                text = f.read_text(encoding="utf-8-sig", errors="replace")
-            except OSError:
-                continue
-            first = re.sub(r"^#\s*", "", (text.split("\n") or [""])[0])
-            desc = first.split(" - ", 1)[1] if " - " in first else ""
-            ro = readonly.check(text, readonly.kind_of(f.name))[0]
-            rows.append((str(f), short, desc or "-", "read-only" if ro else "changes PC"))
-        return rows
-
-
 def _looks_like_path(s):
     return s.startswith(("~", ".")) or "/" in s or "\\" in s
 
@@ -528,28 +359,17 @@ def _next(q):
             pass
 
 
-def _run_body(h, text, saved):
+def busy(status, reason):
+    """Fleet's answer when another script is still running on the host (HTTP 409, fleet-v5.0.0
+    server/service/scripts.go: RunScriptAlreadyRunningErrMsg)."""
+    return status == 409 and "already running" in (reason or "").lower()
+
+
+def _run_body(h, text, saved, pinned=None):
+    """With --yes, a library script goes as the text that passed the read-only check (pinned, per
+    fleet id), not by name, so Fleet can't run a copy edited after the check."""
+    if saved and pinned and h["team_id"] in pinned:
+        return {"host_id": h["id"], "script_contents": pinned[h["team_id"]]}
     if saved:
         return {"host_id": h["id"], "script_name": saved, "fleet_id": h["team_id"]}
     return {"host_id": h["id"], "script_contents": text}
-
-
-def _os_kind(h):
-    return "windows" if h["platform"] == "windows" else "unix"
-
-
-def _names(hosts, most=8):
-    names = [h["name"] for h in hosts]
-    return ", ".join(names[:most]) + (", and %d more" % (len(names) - most) if len(names) > most else "")
-
-
-def _script_line(x):
-    tag = "diag" if x["from"] == "diag" else "fleet"
-    kind = x["kind"] if x["kind"] != "-" else ""
-    desc = x["desc"] if x["desc"] != "-" else ""
-    return "%-34s %-6s %-10s %s" % (x["name"], tag, kind, desc)
-
-
-def _short(name):
-    """The name without its verb and extension: what to type to get it."""
-    return re.sub(r"^(Get|Test|Invoke|Show)-", "", re.sub(r"\.(ps1|sh)$", "", name, flags=re.I))

@@ -161,8 +161,8 @@ def collect(fleet: Fleet, team_id, team_name, logo, history_file: Path, now=None
     if not rows:
         raise FleetError("The report '%s' has no results in %s yet." % (REPORT, team_name),
                          ["Fleet fills it as PCs run it (hourly). Check back later, or look at the report in Fleet."])
-    hosts = (fleet.get(E.hosts(1000, fleet_id=team_id or None),
-                       "Listing hosts", label="Listing %s PCs" % team_name) or {}).get("hosts") or []
+    hosts = fleet.get_all(lambda pg, n: E.hosts(n, fleet_id=team_id or None, page=pg), "hosts",
+                          "Listing hosts", label="Listing %s PCs" % team_name)
     hosts = [h for h in hosts if h.get("platform") == "windows"]
     try:
         apps = top_apps(report_rows(fleet, find_report(fleet, team_id, CRASH_REPORT), CRASH_REPORT))

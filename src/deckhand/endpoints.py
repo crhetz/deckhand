@@ -101,6 +101,11 @@ def host_device_mapping(host_id):
     return BASE + "/hosts/%s/device_mapping" % host_id
 
 
+# Moves hosts to a fleet (Fleet 5 source, fleet-v5.0.0 server/service/hosts.go addHostsToTeamRequest:
+# {"fleet_id": <id or null for Unassigned>, "hosts": [host ids]}).
+HOSTS_TRANSFER = BASE + "/hosts/transfer"
+
+
 def host_refetch(host_id):
     return BASE + "/hosts/%s/refetch" % host_id
 
@@ -147,8 +152,9 @@ def host_mdm_commands(ident):
 LABELS = BASE + "/labels"
 
 
-def label_hosts(label_id):
-    return BASE + "/labels/%s/hosts?per_page=500&device_mapping=true" % label_id
+def label_hosts(label_id, page=0, per_page=500):
+    """One page of a label's hosts; read them all with Fleet.get_all."""
+    return BASE + "/labels/%s/hosts?per_page=%d%s&device_mapping=true" % (label_id, per_page, "&page=%d" % page if page else "")
 
 
 # --- scripts ------------------------------------------------------------------------

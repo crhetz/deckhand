@@ -3,19 +3,18 @@ from __future__ import annotations
 
 import hashlib
 import io
-import os
 import platform
 import re
 import shutil
 import subprocess
 import sys
 import tarfile
-import tempfile
 import urllib.request
 import zipfile
 from datetime import datetime
 from pathlib import Path
 from .. import secrets
+from . import ctlconfig
 from .. import endpoints as E
 from ..api import FleetError
 
@@ -131,31 +130,28 @@ def dry_run(app, repo: Path):
     except (OSError, yaml.YAMLError, AttributeError) as e:
         u.error("Could not read env: from %s: %s" % (wf, e))
         return 1, None
-    env = dict(os.environ, FLEET_URL=app.cfg.fleet_url)
-    held = []
-    for n in sorted(names - {"FLEET_URL", "FLEET_API_TOKEN"}):
-        if not env.get(n):
-            env[n] = PLACEHOLDER
-            held.append(n)
-    env.pop("FLEET_API_TOKEN", None)  # fleetctl gets the token from its private config file
-    if held:
-        u.info("Placeholders (a dry-run only checks these are set): " + " ".join(held))
+    names -= {"FLEET_URL", "FLEET_API_TOKEN"}
     args = ["-f", "default.yml"] + [x for f in sorted((repo / "fleets").glob("*.yml")) for x in ("-f", "fleets/" + f.name)]
     args += ["--delete-other-fleets", "--dry-run"]
     log = Path(app.cfg.log_dir) / ("dryrun-%s.log" % datetime.now().strftime("%Y%m%d-%H%M%S"))
     log.parent.mkdir(parents=True, exist_ok=True)
-    conf_dir = tempfile.mkdtemp(prefix="deckhandctl-")
     try:
-        conf = os.path.join(conf_dir, "config")
-        fd = os.open(conf, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as fh:
-            fh.write("contexts:\n  default:\n    address: %s\n    token: %s\n" % (app.cfg.fleet_url, tok))
-        u.info("Running: fleetctl gitops %s" % " ".join(args))
-        with open(log, "w", encoding="utf-8") as fh:
-            rc = u.spin("fleetctl gitops --dry-run", subprocess.call, [str(exe), "gitops", "--config", conf, *args],
-                        cwd=str(repo), env=env, stdout=fh, stderr=subprocess.STDOUT)
-    finally:
-        shutil.rmtree(conf_dir, ignore_errors=True)
+        with ctlconfig.token_config(app.cfg, app.cfg.fleet_url, tok) as env:  # token only in a private, short-lived file
+            env["FLEET_URL"] = app.cfg.fleet_url
+            held = []
+            for n in sorted(names):
+                if not env.get(n):
+                    env[n] = PLACEHOLDER
+                    held.append(n)
+            if held:
+                u.info("Placeholders (a dry-run only checks these are set): " + " ".join(held))
+            u.info("Running: fleetctl gitops %s" % " ".join(args))
+            with open(log, "w", encoding="utf-8") as fh:
+                rc = u.spin("fleetctl gitops --dry-run", subprocess.call, [str(exe), "gitops", *args],
+                            cwd=str(repo), env=env, stdout=fh, stderr=subprocess.STDOUT)
+    except FleetError as e:
+        u.error(str(e), *e.hints)
+        return 1, None
     lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
     for line in lines[-(5 if rc == 0 else 25):]:
         u.dim("    " + line)

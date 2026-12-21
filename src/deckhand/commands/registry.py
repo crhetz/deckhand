@@ -44,6 +44,9 @@ JSON = Opt("--json", "Print Fleet's raw JSON")
 FLEET = Opt("--fleet", "One fleet (by name, or unassigned)", "fleet")
 CSV = Opt("--csv", "Comma-separated output for a spreadsheet")
 HOST = Arg("host", "host name or serial")
+DRY = Opt("--dry-run", "Show the card; ask nothing, send nothing")
+LABEL = Opt("--label", "Every host in a label", "text")
+HOSTS_FILE = Opt("--hosts-file", "Hosts listed in a file, one per line", "file")
 
 GROUPS = ("Hosts", "Questions for PCs", "Scripts on PCs", "Labels and access", "gitops repo", "Setup")
 
@@ -66,6 +69,9 @@ COMMANDS_SPEC = (
         (("open [name|serial]", "Open a host (or Fleet) in your browser"),), (Opt("--url", "Open any link", "text"),), (HOST,)),
     Cmd("refetch", "Hosts", "Ask a host to report fresh data now",
         (("refetch <host>", "Ask a host to send Fleet fresh data now"),), (Opt("--no-wait", "Ask, and don't wait"),), (HOST,)),
+    Cmd("move", "Hosts", "Move hosts to another fleet (asks first)",
+        (("move <host>... --fleet <name>", "Move hosts to another fleet, or unassigned (asks first)"),),
+        (Opt("--fleet", "The fleet to move to (name, or unassigned)", "fleet"), LABEL, HOSTS_FILE, DRY), (HOST,)),
     Cmd("activity", "Hosts", "What happened on a host: scripts, installs, MDM commands",
         (("activity <host>", "What happened on a PC: scripts, installs, MDM, coming up next"),),
         (Opt("--limit", "Show up to n past items (default 25)", "number"), JSON), (HOST,)),
@@ -99,20 +105,29 @@ COMMANDS_SPEC = (
          ("run <host> <file.ps1>", "Run any script file; no name = pick from a list; --list shows them"),
          ("run <host> <host>... <name>", "Several hosts (or A,B  --label  --hosts-file): one y/N, in parallel")),
         (Opt("--list", "List the scripts it can run", short="-l"), Opt("--saved", "Only the fleet library", "text"),
-         Opt("--label", "Every host in a label", "text"), Opt("--hosts-file", "Hosts listed in a file, one per line", "file"),
+         LABEL, HOSTS_FILE,
          Opt("--online-only", "Leave out hosts that are not online"), Opt("--parallel", "Runs at a time (default 8)", "number"),
          Opt("--yes", "Skip the y/N for a read-only script (the card still shows)", short="-y"),
-         Opt("--no-log", "Don't save the output")),
+         Opt("--wait-busy", "If another script is running there, retry each minute for this long (30m)", "text"),
+         DRY, Opt("--no-log", "Don't save the output")),
         (HOST, Arg("script", "script name or file", globs=("ps1", "sh"))), ("diag",)),
     Cmd("install", "Scripts on PCs", "Install a package on a host (asks first)",
-        (("install <host> <package>", "Install a Fleet package on one host (asks first)"),),
+        (("install <host> <package>", "Install a Fleet package on a host (asks first)"),
+         ("install A,B <package>", "Several hosts (or --label, --hosts-file): one y/N, queued on each")),
         (Opt("--list", "What the host can install", short="-l"), Opt("--no-wait", "Queue and return"), JSON,
-         Opt("--timeout", "Minutes to wait", "number")), (HOST, Arg("text", "package name"))),
+         Opt("--timeout", "Minutes to wait", "number"), LABEL, HOSTS_FILE, DRY), (HOST, Arg("text", "package name"))),
     Cmd("cancel", "Scripts on PCs", "Cancel a host's queued scripts and installs (asks first)",
         (("cancel <host>", "Cancel what is queued on a host: scripts, installs (asks first)"),
-         ("cancel <host> --scripts-only", "Only queued scripts; --list shows the queue")),
+         ("cancel <host> --scripts-only", "Only queued scripts; --list shows the queue"),
+         ("cancel A,B  --label  --hosts-file", "Several hosts: one card, one y/N")),
         (Opt("--scripts-only", "Only scripts, leave installs queued"), Opt("--list", "Show the queue, cancel nothing", short="-l"),
-         JSON), (HOST,)),
+         JSON, LABEL, HOSTS_FILE, DRY), (HOST,)),
+    Cmd("lint", "Scripts on PCs", "Check a script before it runs: size, read-only, diag format",
+        (("lint <script>", "Check a script: size, read-only, diag format (changes nothing)"),
+         ("lint <script> --split", "Cut a diag that is too big into parts at its sections")),
+        (Opt("--split", "Write the diag as parts that fit Fleet's limit"), Opt("--strip", "Write a copy without comments and blank lines"),
+         Opt("--out", "Folder for --split/--strip files (default: next to the script)", "dir"), JSON),
+        (Arg("file", "script file or diag name", ("ps1", "sh")),)),
     Cmd("scripts", "Scripts on PCs", "List a fleet's script library",
         (("scripts [--fleet <name>]", "List a fleet's script library (default {default_fleet})"),
          ("scripts --host <host>", "Scripts a host can run, with each one's last run")),
@@ -150,6 +165,14 @@ COMMANDS_SPEC = (
     Cmd("upload", "gitops repo", "Upload a custom package",
         (("upload <installer>", "Upload a custom package; prints its hash_sha256"),), (),
         (Arg("file", "installer", globs=("msi", "exe", "pkg", "deb", "rpm", "zip", "ipa")),)),
+    Cmd("fx", "gitops repo", "Run fleetctl with your deckhand login (asks before changes)",
+        (("fx <fleetctl args>", "Run fleetctl with your deckhand login; asks y/N before changes"),
+         ("fx gitops -f default.yml --dry-run", "gitops and apply only with --dry-run (changes go through ship)")),
+        (), (Arg("text", "fleetctl command and options"),)),
+    Cmd("logs", "Setup", "What deckhand saved: runs, installs, moves, ship (newest first)",
+        (("logs [host|name]", "What deckhand saved: runs, installs, moves (--last prints the newest)"),),
+        (Opt("--last", "Print the newest log (for a host or name, if given)"), Opt("--open", "Open the log folder"),
+         Opt("--limit", "Show up to n logs (default 20)", "number"), CSV, JSON), (Arg("text", "host or script name"),)),
     # ---------------------------------------------------------------- Setup
     Cmd("login", "Setup", "Step-by-step setup: Fleet URL, token, then what's missing",
         (("login", "Step-by-step setup: Fleet URL, API token, then what's missing"),),

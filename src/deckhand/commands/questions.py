@@ -93,8 +93,8 @@ class QuestionCommands:
 
     def _label_hosts(self, label):
         lab = self.find_label(label)
-        body = self.get(E.label_hosts(lab["id"]), "Listing hosts in %s" % lab["name"], label="Loading %s" % lab["name"])
-        return lab["name"], body.get("hosts") or []
+        return lab["name"], self.get_all(lambda pg, n: E.label_hosts(lab["id"], pg, n), "hosts", "Listing hosts in %s" % lab["name"],
+                                         label="Loading %s" % lab["name"])
 
     def _ask_label(self, label, text, report, qs, opts):
         lname, hosts = self._label_hosts(label)
@@ -188,6 +188,12 @@ class QuestionCommands:
         if opts.get("--missing"):
             return self._software_missing(t, fid, fname, opts)
         versions = t.get("versions") or []
+        if not opts.get("--hosts") and versions and any(v.get("hosts_count") is None for v in versions):
+            # The search answer has no per-version counts; the title's own page has them all (one call,
+            # instead of one count per version). Fleet refreshes these counts about hourly.
+            one = (self.get(E.software_title(t["id"], fid), "Reading %s" % t["name"],
+                            label="Reading %s versions" % t["name"]) or {}).get("software_title") or {}
+            versions = one.get("versions") or versions
         if opts.get("--vulnerable"):
             versions = [v for v in versions if v.get("vulnerabilities")]
         rows = []
@@ -197,9 +203,11 @@ class QuestionCommands:
                 hosts = self._all_hosts(fid, [("software_version_id", v["id"])], "PCs on %s %s" % (t["name"], v.get("version")))
                 for h in hosts:
                     rows.append([v.get("version"), host_name(h), h.get("status"), _user(h), len(vulns) or "-"])
-            else:
-                n = self.get(E.hosts_count(fid, [("software_version_id", v["id"])]), "Counting PCs",
-                             label="Counting PCs on %s" % v.get("version")).get("count")
+            else:   # Fleet sends each version's count with the title; ask only when it didn't
+                n = v.get("hosts_count")
+                if n is None:
+                    n = self.get(E.hosts_count(fid, [("software_version_id", v["id"])]), "Counting PCs",
+                                 label="Counting PCs on %s" % v.get("version")).get("count")
                 rows.append([v.get("version"), n, len(vulns) or "-", ", ".join(x.get("cve", x) if isinstance(x, dict) else str(x) for x in vulns[:3])])
         foot = "%s %s %s PCs in %s" % (t["name"], self.ui.S["sep"], t.get("hosts_count", "?"), fname)
         if opts.get("--hosts"):
@@ -220,15 +228,8 @@ class QuestionCommands:
                   footer="%d of %d %sPCs in %s don't have %s" % (len(miss), len(same), (plat + " ") if plat else "", fname, t["name"]))
         return 0
 
-    def _all_hosts(self, fid, extra, what, cap=10000):
-        out, page = [], 0
-        while True:
-            body = self.get(E.hosts(500, fleet_id=fid, extra=extra, page=page), "Listing hosts", label="Loading %s" % what)
-            got = body.get("hosts") or []
-            out += got
-            if len(got) < 500 or len(out) >= cap:
-                return out
-            page += 1
+    def _all_hosts(self, fid, extra, what):
+        return self.get_all(lambda pg, n: E.hosts(n, fleet_id=fid, extra=extra, page=pg), "hosts", "Listing hosts", label="Loading %s" % what)
 
     # ======================================================================== csp
     def c_csp(self, args):

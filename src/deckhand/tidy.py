@@ -9,6 +9,8 @@ What it looks for
              commit on main (merged), or that a newer version of the same staging folder replaced (superseded)
   logs       files in logs/ older than LOG_DAYS
   cache      files in .cache/ older than CACHE_DAYS
+  fleetctl   fleetctl downloads (tools/bin/fleetctl-<version>) other than the server's version and the
+             newest one (each is about 100 MB; preflight downloads the one it needs again)
   branches   local gitops-repo branches already merged into main, or whose GitHub branch is gone
 
 `apply` does exactly two things: it MOVES folders and files to <trash>/deckhand-tidy-<time>/ (macOS:
@@ -153,13 +155,20 @@ def blob_id(path):
     return p.stdout.strip()
 
 
-def layout(repo_name):
-    return dict({repo_name: "gitops repo clone (git)"}, **LAYOUT)
+def layout(repo_name, extra=()):
+    lay = dict({repo_name: "gitops repo clone (git)"}, **LAYOUT)
+    lay.update({n: "yours (tidy_layout setting)" for n in extra})
+    return lay
 
 
-def check_layout(rep, root, plan, repo_name):
+def extra_names(setting):
+    """The tidy_layout setting ("a, b") as folder names."""
+    return [n.strip().strip("/\\") for n in (setting or "").split(",") if n.strip().strip("/\\")]
+
+
+def check_layout(rep, root, plan, repo_name, extra=()):
     print("\nLayout (%s)" % root)
-    lay = layout(repo_name)
+    lay = layout(repo_name, extra)
     stray, legacy = [], []
     for p in sorted(root.iterdir()):
         if p.name in lay or p.name in IGNORE:
@@ -175,7 +184,8 @@ def check_layout(rep, root, plan, repo_name):
     rep.line("FAIL" if stray else "PASS", "top-level layout", "%d out of place" % len(stray) if stray else "")
     rep.rows(stray)
     if stray:
-        rep.rows(["allowed: " + ", ".join(lay)])
+        rep.rows(["allowed: " + ", ".join(lay),
+                  "yours to keep there? list them in the tidy_layout setting of your config file, e.g. \"tidy_layout\": \"a, b\""])
     if legacy:
         rep.line("WARN", "old folder spots", "%d in an older layout: your call (tidy never moves these)" % len(legacy))
         rep.rows(legacy)
@@ -280,18 +290,45 @@ def check_branches(rep, root, plan, repo_name):
         rep.line("WARN", "clone is not on main", "on %s: finish that ship or run deckhand sync before staging new work" % cur.strip())
 
 
-def report(root, repo_name="gitops"):
+_FLEETCTL_DIR = re.compile(r"^fleetctl-(\d+(?:\.\d+)*)$")
+
+
+def _vkey(v):
+    return tuple(int(x) for x in v.split("."))
+
+
+def check_fleetctl(rep, bin_dir, plan, keep=()):
+    """Old fleetctl downloads. Keeps the server's version (keep) and the newest; the rest go to the trash."""
+    bin_dir = pathlib.Path(bin_dir) if bin_dir else None
+    if not bin_dir or not bin_dir.is_dir():
+        return
+    found = {m.group(1): d for d in bin_dir.iterdir() if d.is_dir() for m in [_FLEETCTL_DIR.match(d.name)] if m}
+    if not found:
+        return
+    newest = max(found, key=_vkey)
+    keepers = {newest} | {v for v in keep if v in found}
+    old = [found[v] for v in sorted(found, key=_vkey) if v not in keepers]
+    mb = sum(size_mb(d) for d in old)
+    for d in old:
+        plan.append({"move": str(d), "why": "fleetctl not matching the server (kept: %s)" % ", ".join(sorted(keepers, key=_vkey))})
+    rep.line("WARN" if old else "PASS", "old fleetctl downloads",
+             "%d, %.0f MB: will move to %s (keeping %s)" % (len(old), mb, trash_name(), ", ".join(sorted(keepers, key=_vkey)))
+             if old else "keeping %s" % ", ".join(sorted(keepers, key=_vkey)))
+
+
+def report(root, repo_name="gitops", fleetctl_dir=None, keep_fleetctl=(), extra_layout=()):
     root = pathlib.Path(os.path.expanduser(str(root))).resolve()
     if not root.is_dir():
         print("ERROR: %s does not exist" % root)
         return 1, []
     rep, plan = Report(), []
     print("deckhand tidy  %s" % root)
-    check_layout(rep, root, plan, repo_name)
+    check_layout(rep, root, plan, repo_name, extra_layout)
     check_staging(rep, root, plan, repo_name)
     print("\nLogs and caches")
     check_aged(rep, root, "logs", LOG_DAYS, plan)
     check_aged(rep, root, ".cache", CACHE_DAYS, plan)
+    check_fleetctl(rep, fleetctl_dir if fleetctl_dir is not None else root / "tools" / "bin", plan, keep_fleetctl)
     check_branches(rep, root, plan, repo_name)
     moves = sum(1 for i in plan if "move" in i)
     branches = len(plan) - moves

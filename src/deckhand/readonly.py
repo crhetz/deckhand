@@ -15,13 +15,13 @@ import re
 # PowerShell verbs whose cmdlets change something, and the harmless cmdlets with those verbs.
 _PS_VERBS = ("Set|Remove|Clear|Rename|Move|Copy|Restart|Stop|Start|Install|Uninstall|Enable|Disable|Register|"
              "Unregister|Suspend|Resume|Reset|Repair|Update|Unblock|Initialize|Mount|Dismount|Add|New|"
-             "Grant|Revoke|Lock|Unlock|Protect|Unprotect|Publish|Out|Export|Import|Write|Invoke|Send|Push|Pop|Save|Sync")
+             "Grant|Revoke|Lock|Unlock|Protect|Unprotect|Publish|Out|Export|Import|Write|Invoke|Send|Push|Pop|Save|Sync|Tee|Edit")
 _PS_SAFE = {
     "set-strictmode", "set-location", "set-variable", "set-psdebug", "remove-variable",
     "clear-host", "start-sleep", "start-job", "stop-job", "remove-job", "new-object", "new-timespan", "new-variable",
     "add-type", "add-member", "out-string", "out-null", "import-module", "import-csv", "export-modulemember",
     "write-output", "write-host", "write-verbose", "write-warning", "write-error", "write-information",
-    "write-debug", "write-progress", "push-location", "pop-location", "invoke-command", "invoke-expression",
+    "write-debug", "write-progress", "push-location", "pop-location",
     "update-typedata", "update-formatdata", "invoke-webrequest", "invoke-restmethod",
 }
 _PS_CMDLET = re.compile(r"\b((?:%s)-[A-Za-z][A-Za-z0-9]*)\b" % _PS_VERBS, re.I)
@@ -30,7 +30,21 @@ _PS_OTHER = [
     (re.compile(r"\.(?:SetValue|DeleteValue|DeleteSubKey\w*|CreateSubKey)\s*\(", re.I), "registry write"),
     (re.compile(r"\b(?:Invoke-WebRequest|iwr|curl|wget)\b[^\n]*-OutFile\b", re.I), "download to a file"),
     (re.compile(r"(?<![0-9&$])>>?\s*(?!\s*\$null\b)(?![&$])[\"']?[A-Za-z0-9_.:\\/~$-]", re.I), "redirect to a file"),
+    # Code built from text can't be read here, so it never counts as read-only.
+    (re.compile(r"\b(?:iex|Invoke-Expression)\b|\[scriptblock\]::Create|\.InvokeScript\s*\(", re.I), "runs code from text"),
+    (re.compile(r"\bcmd(?:\.exe)?\b[^\n]*\s/[ck]\b", re.I), "cmd /c"),
+    (re.compile(r"\b(?:powershell|pwsh)(?:\.exe)?\b[^\n]*\s-(?:c|command|e|ec|enc|encodedcommand|f|file)\b", re.I), "nested PowerShell"),
+    # Aliases at the start of a command (not a hashtable key such as `Start = $t`).
+    (re.compile(r"(?:^|[;|{(]|&&|\|\|)\s*(?:ri|rm|del|erase|rd|rmdir|mv|move|mi|cp|copy|cpi|kill|spps|sasv|spsv|ni|md|mkdir|"
+                r"sc|si|sp|rp|rni|ren|clc|cli|clp|ac|epcsv|start|saps|tee|rjb|sajb)(?![\w-])(?!\s*=)", re.I), "alias that changes the PC"),
+    # Methods that change a PC (Stream.CopyTo and Stopwatch Start/Stop are harmless, so they are not here).
+    (re.compile(r"\.(?:Delete|Kill|MoveTo|Encrypt|Decrypt|SetAccessControl|Terminate|Reboot|Win32Shutdown|Put|"
+                r"InvokeMethod|Uninstall|SetPowerState)\s*\(", re.I), ".NET or WMI method that changes the PC"),
 ]
+# `& 'C:\...\tool.exe' args`: the quoted part is blanked with the other strings, so the command it
+# names is checked on its own, with the rest of its line. (`& $scriptblock` runs code that is in the
+# script and checked already.)
+_CALL_LIT = re.compile(r"(?:^|[;|{(=]|\bthen\b)\s*[&.]\s*(['\"])(.*?)\1([^\n;|]*)", re.I)
 # Programs that change a PC when given these words (Windows and macOS/Linux).
 _NATIVE = [
     (re.compile(r"\bFormat-Volume\b|\bformat(?:\.com)?\s+[a-z]:", re.I), "format a disk"),
@@ -43,9 +57,23 @@ _NATIVE = [
     (re.compile(r"\bdism(?:\.exe)?\b[^\n]*/(?:enable|disable|add|remove|cleanup|set|apply)", re.I), "DISM change"),
     (re.compile(r"\b(?:gpupdate|dsregcmd(?:\.exe)?\s+/(?:join|leave|forcerecovery|cleanupaccounts)|wmic\b[^\n]*\b(?:call|delete|set))\b", re.I), "system change"),
 ]
+# Where a shell command starts: line start, after ; & | ( { ` $( or a keyword such as then/do, or after
+# sudo/xargs/env/nohup/time/command and their options.
+_SH_AT = (r"(?:^|[;&|({`]|\$\(|\b(?:then|do|else|elif|if|while|until|xargs|sudo|env|nohup|time|command|builtin)\b)"
+          r"\s*(?:-\S+\s+)*")
 _SH = [
-    (re.compile(r"(?:^|[;&|]\s*|\bsudo\s+)(?:rm|rmdir|mv|cp|chmod|chown|chflags|ln|touch|mkdir|tee|kill|killall|pkill|"
-                r"reboot|shutdown|halt|softwareupdate|installer|dd|truncate)\b", re.M), "changes files or processes"),
+    (re.compile(_SH_AT + r"(?:rm|rmdir|mv|cp|chmod|chown|chflags|ln|touch|mkdir|tee|kill|killall|pkill|"
+                r"reboot|shutdown|halt|softwareupdate|installer|dd|truncate|unzip|ditto|rsync|install|crontab|nvram|"
+                r"csrutil|sysadminctl|jamf)\b", re.M), "changes files or processes"),
+    (re.compile(_SH_AT + r"(?:eval|exec|source|osascript)\b|" + _SH_AT + r"\.\s+\S|"
+                r"\b(?:ba|z|k|da)?sh\s+(?:-\w+\s+)*-\w*c\b|\b(?:python[0-9.]*|perl|ruby|node|php)\s+(?:-\w+\s+)*-[ce]\b", re.M),
+     "runs code it can't read (eval, sh -c, osascript, python -c...)"),
+    (re.compile(r"\bfind\b[^\n;|]*\s-(?:delete|exec|execdir|ok|fprint\w*)\b|\b(?:sed|perl)\s+(?:-\w+\s+)*-\w*i"), "find -delete/-exec or in-place edit"),
+    (re.compile(r"\bcurl\b[^\n;|]*\s(?:-\w*[oO]\w*|--output|--remote-name)\b|\bwget\b"), "download to a file"),
+    (re.compile(r"\b(?:diskutil\s+(?:erase\w*|unmount\w*|eject|partition\w*|apfs\s+(?:delete|add|resize|encrypt|decrypt)\w*|"
+                r"repair\w*|mount\w*|rename)|tmutil\s+(?:delete|disable|enable|start\w*|stop\w*|set\w*|add\w*|remove\w*)|"
+                r"security\s+(?:add|delete|import|set|create|unlock|lock)-|dseditgroup\s+-o\s+edit|log\s+erase|"
+                r"systemsetup\s+-set|kextload|kextunload|chsh|passwd)\b"), "system change"),
     (re.compile(r"\bdefaults\s+(?:write|delete|import)\b"), "defaults write"),
     (re.compile(r"\blaunchctl\s+(?:load|unload|bootstrap|bootout|kickstart|enable|disable|kill|remove)\b"), "launchctl change"),
     (re.compile(r"\bsystemctl\s+(?:start|stop|restart|reload|enable|disable|mask|unmask|kill)\b"), "systemctl change"),
@@ -56,7 +84,25 @@ _SH = [
 ]
 _MARK = re.compile(r"read-?only", re.I)
 _FUNC = re.compile(r"^\s*function\s+(?:(?:global|script|local):)?([A-Za-z][\w-]*)", re.I | re.M)
-_GET_METHOD = re.compile(r"\bInvoke-(?:Cim|Wmi)Method\b[^\n]*-(?:MethodName|Name)\s+['\"]?Get", re.I)
+
+
+_METHOD_CALL = re.compile(r"\bInvoke-(?:Cim|Wmi)Method\b", re.I)
+
+
+def _get_methods(raw):
+    """For each Invoke-CimMethod/Invoke-WmiMethod on a line, in order: does that one call (up to the
+    next ; or |) call a Get... method? One Get call never clears another call on the same line."""
+    out = []
+    for m in _METHOD_CALL.finditer(raw):
+        seg = re.split(r"[;|]", raw[m.end():], maxsplit=1)[0]
+        name = re.search(r"-(?:MethodName|Name)\s+['\"]?(\w+)", seg, re.I)
+        out.append(bool(name and name.group(1).lower().startswith("get")))
+    return out
+
+
+def _called(raw):
+    """[(what & runs, rest of the line)] for each `& 'literal'` or `. "literal"` on a line."""
+    return [(m.group(2).replace("`", "").replace("/", "\\").split("\\")[-1], m.group(3)) for m in _CALL_LIT.finditer(raw)]
 
 
 def _split_ps(text):
@@ -126,10 +172,21 @@ def check(text, kind):
         if not ln.strip():
             continue
         if ps:
+            gets = _get_methods(raw)
             for m in _PS_CMDLET.finditer(ln):
                 name = m.group(1).lower()
-                if not (name in _PS_SAFE or name in own or (name.endswith("method") and _GET_METHOD.search(raw))):
+                if name.endswith("method") and _METHOD_CALL.fullmatch(m.group(1)):
+                    if gets and gets.pop(0):
+                        continue
+                if not (name in _PS_SAFE or name in own):
                     reasons.append("line %d: %s" % (n, m.group(1)))
+            for what, rest in _called(raw):
+                for c in _PS_CMDLET.finditer(what + rest):
+                    if c.group(1).lower() not in _PS_SAFE:
+                        reasons.append("line %d: & runs %s" % (n, c.group(1)))
+                for rx, why in _NATIVE:
+                    if rx.search(what + rest):
+                        reasons.append("line %d: & runs a %s" % (n, why))
         for rx, what in rules:
             if rx.search(ln):
                 reasons.append("line %d: %s" % (n, what))

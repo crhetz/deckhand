@@ -15,6 +15,7 @@ import sys
 from .. import endpoints as E
 from .. import render
 from .lookups import describe
+from .targets import split_names
 
 MAX = 500
 KIND = {"ran_script": "Script", "installed_software": "Install", "uninstalled_software": "Uninstall",
@@ -29,11 +30,19 @@ def item(a):
 
 class CancelCommands:
     def c_cancel(self, args):
-        opts, pos = self.parse(args, max_pos=1)
-        if not pos:
+        opts, pos = self.parse(args)
+        self.dry = bool(opts.get("--dry-run"))
+        label, hfile = opts.get("--label", ""), opts.get("--hosts-file", "")
+        idents = split_names(pos)
+        if not idents and not label and not hfile:
             self.ui.usage_die("Which host?", "deckhand cancel <host>")
+        if len(idents) > 1 or label or hfile:
+            if opts.get("--list") or opts.get("--json"):
+                self.ui.usage_die("--list and --json are for one host.", "Run: deckhand cancel --help")
+            hosts, _ = self.gather_hosts(idents, label, hfile, verb="cancels on", same_os=False)
+            return self._cancel_many(hosts, opts.get("--scripts-only"))
         u = self.ui
-        h = self.resolve(pos[0])
+        h = self.resolve(idents[0])
         body = self.get(E.host_upcoming_activities(h["id"], per_page=MAX), "Reading %s's queue" % h["name"],
                         label="Reading what's queued on %s" % h["name"])
         queue = body.get("activities") or []
@@ -66,12 +75,34 @@ class CancelCommands:
             u.hint("#1 is first in line. If %s already started it, Fleet cancels it but it keeps running on the PC "
                    "until it ends (scripts stop at the script timeout)." % h["name"])
         u.err.write("\n")
+        if self.dry_stop():
+            u.quiet = u_quiet
+            return 0
         ok = u.confirm("Cancel %s on %s?" % ("this item" if len(picked) == 1 else "these %d items" % len(picked), h["name"]))
         u.quiet = u_quiet
         if not ok:
             u.info("Stopped. Nothing was canceled.")
             return 0
 
+        failed = self._cancel_items(h, picked, queue)
+
+        st, b = self.fleet.call("GET", E.host_upcoming_activities(h["id"], per_page=MAX), label="Checking the queue again")
+        if 200 <= st < 300:
+            left = (b or {}).get("activities") or []
+            if opts.get("--scripts-only"):
+                left = [a for a in left if a.get("type") == "ran_script"]
+            if left:
+                u.warn("%d item%s still queued on %s (new, or not canceled): deckhand cancel %s --list" % (
+                    len(left), "" if len(left) == 1 else "s", h["name"], h["name"]))
+            else:
+                u.ok("%s's queue is clear%s." % (h["name"], " of scripts" if opts.get("--scripts-only") else ""))
+        else:
+            u.warn("Could not re-read the queue: %s" % self.fleet.explain("Checking the queue", st, b))
+        return 1 if failed else 0
+
+    def _cancel_items(self, h, picked, queue):
+        """Cancels the picked queue entries on h (last first) and says how each went. Returns the failed ones."""
+        u = self.ui
         # Last first: canceling #1 first would let Fleet hand #2 to the PC before we get to it.
         done, gone, failed = [], [], []
         for n in range(len(picked), 0, -1):
@@ -97,20 +128,50 @@ class CancelCommands:
             u.info("#%d %s %s %s finished or left the queue before it could be canceled." % (n, what.lower(), u.S["sep"], name))
         for n, what, name, why in sorted(failed):
             u.error("#%d %s %s %s was NOT canceled: %s" % (n, what.lower(), u.S["sep"], name, why))
+        return failed
 
-        st, b = self.fleet.call("GET", E.host_upcoming_activities(h["id"], per_page=MAX), label="Checking the queue again")
-        if 200 <= st < 300:
-            left = (b or {}).get("activities") or []
-            if opts.get("--scripts-only"):
-                left = [a for a in left if a.get("type") == "ran_script"]
-            if left:
-                u.warn("%d item%s still queued on %s (new, or not canceled): deckhand cancel %s --list" % (
-                    len(left), "" if len(left) == 1 else "s", h["name"], h["name"]))
-            else:
-                u.ok("%s's queue is clear%s." % (h["name"], " of scripts" if opts.get("--scripts-only") else ""))
-        else:
-            u.warn("Could not re-read the queue: %s" % self.fleet.explain("Checking the queue", st, b))
-        return 1 if failed else 0
+    def _cancel_many(self, hosts, scripts_only):
+        """Several hosts: read every queue, one card with a line per host, one [y/N], cancel each."""
+        u = self.ui
+        work = []
+        for h in hosts:
+            body = self.get(E.host_upcoming_activities(h["id"], per_page=MAX), "Reading %s's queue" % h["name"],
+                            label="Reading what's queued on %s" % h["name"])
+            queue = body.get("activities") or []
+            picked = [a for a in queue if a.get("type") == "ran_script"] if scripts_only else list(queue)
+            work.append((h, picked, queue, (body.get("meta") or {}).get("has_next_results")))
+        u_quiet, u.quiet = u.quiet, False
+        u._e("")
+        u.header("Cancel queued %s on %d hosts" % ("scripts" if scripts_only else "work", len(hosts)))
+        total = 0
+        for h, picked, _queue, more in work:
+            total += len(picked)
+            kinds = {}
+            for a in picked:
+                k = item(a)[0]
+                kinds[k] = kinds.get(k, 0) + 1
+            what = ", ".join("%d %s" % (n, k.lower()) for k, n in sorted(kinds.items())) or "nothing queued"
+            u.kv("", "%s%-20s%s %s%s%s" % (u.B, h["name"], u.R, u.D, what + (" (more than %d)" % MAX if more else ""), u.R))
+        if not total:
+            u.ok("Nothing %squeued on these hosts." % ("script " if scripts_only else ""))
+            u.quiet = u_quiet
+            return 0
+        u.hint("The first item on each host may already be running there; Fleet cancels it, but it keeps running until it ends.")
+        u.err.write("\n")
+        if self.dry_stop():
+            u.quiet = u_quiet
+            return 0
+        ok = u.confirm("Cancel %d item%s on %d hosts?" % (total, "" if total == 1 else "s", sum(1 for w in work if w[1])))
+        u.quiet = u_quiet
+        if not ok:
+            u.info("Stopped. Nothing was canceled.")
+            return 0
+        bad = 0
+        for h, picked, queue, _ in work:
+            if picked:
+                self.rule(h["name"])
+                bad += len(self._cancel_items(h, picked, queue))
+        return 1 if bad else 0
 
     def queue_row(self, n, a, queue):
         what, name = item(a)

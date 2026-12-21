@@ -24,25 +24,40 @@
 | `deckhand serve` | Support desk window: look up a user or PC, see it at a glance, run curated checks and fixes (see below) |
 | `deckhand open <host>` | Open the host's Fleet page |
 | `deckhand refetch <host>` | Ask the host to report in now |
+| `deckhand move <host>... --fleet <name>` | Move hosts to another fleet, or unassigned (asks first); `--label`, `--hosts-file` |
 | `deckhand run <host> [script]` | Run a script (diag folder, fleet library or a file) on a host and print its output; no name = pick from a list; `--list` shows them. A part of a name picks the main (Get-...Diag) script, the only read-only one, or your last pick; add a word (`setuprecorderstop`) for another |
 | `deckhand run A,B [script]` | The same on several hosts (also `A B C script`, `--label`, `--hosts-file`): one y/N, up to 8 at a time, a log per host and a summary |
 | `deckhand run <host> <script> --yes` | Same, without the `[y/N]`, only for a script that passes the read-only check (card and log still show it) |
-| `deckhand install <host> <package>` | Install a package Fleet offers the host |
+| `deckhand run <host> <script> --wait-busy 30m` | If another script is still running there, ask again each minute for up to that long |
+| `deckhand install <host> <package>` | Install a package Fleet offers the host; `A,B`, `--label` or `--hosts-file` queue it on several (one y/N) |
 | `deckhand diag <host> <name>` | Another name for `run` |
-| `deckhand cancel <host>` | Show what Fleet has queued for a PC and cancel it (asks first); `--scripts-only`, `--list` |
+| `deckhand cancel <host>` | Show what Fleet has queued for a PC and cancel it (asks first); `--scripts-only`, `--list`; several hosts with `A,B`, `--label`, `--hosts-file` |
+| `deckhand lint <script>` | Check a script before it runs: Fleet's 10,000-character limit, the read-only check `--yes` uses, the diag format; `--split` cuts a big diag into parts that fit |
+| `deckhand fx <fleetctl command>` | Run fleetctl with your deckhand login (matching version); asks y/N before changes; gitops/apply only with `--dry-run` |
+| `deckhand logs [host]` | What deckhand saved: runs (with their RESULT line), installs, moves; `--last` prints the newest |
 | `deckhand scripts`, `deckhand labels` | List scripts and labels |
 | `deckhand ship`, `push`, `preflight`, `check`, `sync`, `tidy`, `upload` | Work with your gitops repo |
 | `deckhand drift`, `export` | What Fleet has that the repo doesn't (and back); turn a UI-made label, report, policy or script into a staging folder |
 | `deckhand login` (or `setup`) | Step-by-step setup: Fleet URL, token, then only what's missing |
 | `deckhand doctor`, `completion`, `version` | Checks and shell completion |
 
-`deckhand help <command>` shows the options and examples for each one.
+`deckhand help <command>` shows the options and examples for each one. Add `-v` to see each Fleet call and, at the end, how many calls a command made.
+
+## Safety
+
+- Anything that changes a PC (run, install, cancel, move) first shows a card (the hosts, what will happen, what it runs as) and asks one `[y/N]`. Only `y` or `yes` goes ahead; Enter is no. The card shows even with `-q`. With no terminal to ask in, it refuses.
+- `--dry-run` shows that card and stops: it asks nothing and sends nothing, so it also works from a script.
+- `run --yes` is the only way past the question, and only for a script that passes the read-only check (`deckhand lint` shows that check and every reason). The card still shows, a "Confirmation skipped" line replaces the question, and the log says so. There is no `--yes` on install, cancel or move.
+- One command reaches at most 50 hosts. For more, use Fleet's own batch tools.
+- Every run, install and move is saved to the log folder (`deckhand logs`).
+- The token comes from `FLEET_API_TOKEN` or the keychain (`deckhand login`). deckhand never prints it or writes it to a file.
+- Fleet is read gently: lists page by page, the fleet list once per command, and one retry, said out loud, when Fleet answers 429.
 
 Nothing organization-specific is built in. You point it at your Fleet and your folders in a settings file.
 
 ## Repo layout
 
-- `src/deckhand/`: the tool. `cli.py` reads the command line; the commands live in `commands/` (`registry.py` lists every command and option once: parsing, help and completions come from it; `hosts.py` and `lookups.py` look-ups, `questions.py` ask/software/csp, `run.py` run/diag, `cancel.py` cancel, `actions.py` refetch/install, `repo.py` and `fleetrepo.py` the gitops repo, `admin.py` login/doctor/tui/help). Every Fleet API path is in `endpoints.py`; `gitops/` is the ship/push/preflight package. `setup.py` is the step-by-step login, `api.py` talks to Fleet, `ui.py` draws the terminal output.
+- `src/deckhand/`: the tool. `cli.py` reads the command line; the commands live in `commands/` (`registry.py` lists every command and option once: parsing, help and completions come from it; `hosts.py` and `lookups.py` look-ups, `questions.py` ask/software/csp, `run.py` run/diag (`runscripts.py` picks the script, `runguard.py` the --yes check), `cancel.py` cancel, `actions.py` refetch/install/move, `targets.py` which hosts a command works on, `lintcmd.py` lint, `logs.py` logs, `fx.py` fx (fleetctl; its short-lived token file is `gitops/ctlconfig.py`), `repo.py` and `fleetrepo.py` the gitops repo, `admin.py` login/doctor/tui/help). Every Fleet API path is in `endpoints.py`; `gitops/` is the ship/push/preflight package. `setup.py` is the step-by-step login, `lint.py` the script checks behind `deckhand lint`, `api.py` talks to Fleet (paged lists, one said-out-loud retry on 429), `support.py` and `supportjobs.py` the support desk, `ui.py` draws the terminal output.
 - `tests/`: unit and end-to-end tests against a fake Fleet (see Development).
 - `install/`: the one-line setups `get.sh` (macOS) and `get.ps1` (Windows), and the installers they run, `install.sh` and `Install-Deckhand.ps1`. Run from a clone, the installers install that folder editable, so `git pull` updates the tool.
 - Runtime files stay out of git: logs, caches and the fleetctl download live under the deckhand folder (`DECKHAND_ROOT`, default `~/deckhand`), settings in `~/.config/deckhand`.
@@ -133,6 +148,7 @@ The token goes into Keychain on a Mac or Credential Manager on Windows. It's nev
 | `lint_script` | none | Repo-relative PowerShell lint script; without it the bundled lint runs |
 | `fleetctl` | none | A fleetctl to use as-is (for PCs that can't download from GitHub); without it pre-flight downloads the one matching your server |
 | `private_names` | none | Comma-separated names and handles that must not land in the repo (`ship`/`push` text check), e.g. `jdoe, Doe` |
+| `tidy_layout` | none | Comma-separated folders of your own at the top of the root that `tidy` should count as part of the layout |
 
 ## Host browser (`deckhand tui`)
 

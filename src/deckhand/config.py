@@ -47,10 +47,11 @@ DEFAULTS = {
     "team_name": "",          # a team edition: shown as "<name> edition" in version, help, doctor and the TUI
     "team_color": "",         # its accent color, #RRGGBB
     "private_names": "",      # ship/push: names (comma-separated) that must not land in the repo, e.g. "jdoe, Doe"
+    "tidy_layout": "",        # tidy: more top-level folders that belong in the root (comma-separated), e.g. "team-tools, recordings"
 }
 ENV = {k: "DECKHAND_" + k.upper() for k in DEFAULTS}
 ENV.update({"tools_dir": "DECKHAND_TOOLS"})
-OPTIONAL_EMPTY = {"fleet_url", "default_fleet", "check_script", "lint_script", "fleetctl", "team_name", "team_color", "private_names"}  # may be "" in the file
+OPTIONAL_EMPTY = {"fleet_url", "default_fleet", "check_script", "lint_script", "fleetctl", "team_name", "team_color", "private_names", "tidy_layout"}  # may be "" in the file
 
 
 class ConfigError(Exception):
@@ -77,6 +78,7 @@ class Config:
     team_name: str
     team_color: str
     private_names: str
+    tidy_layout: str
     source: dict  # key -> "default" | "<config file path>" | "$ENV_NAME"
 
     def host_url(self, host_id) -> str:

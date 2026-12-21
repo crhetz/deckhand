@@ -1,4 +1,5 @@
-"""Commands that change a PC, always after a card and a [y/N]: refetch, install. (run is in run.py.)"""
+"""Commands that change a PC, always after a card and a [y/N]: install, move (refetch only asks for fresh data).
+(run is in run.py.)"""
 from __future__ import annotations
 
 import json
@@ -9,6 +10,9 @@ from .. import render
 from .. import endpoints as E
 from ..api import FleetError
 from ..ui import duration
+from .targets import MAX_HOSTS as MOVE_MAX, split_names   # bigger moves belong on Fleet's Hosts page
+
+SHOW_HOSTS = 15     # hosts listed on a card
 
 
 class ActionCommands:
@@ -61,12 +65,24 @@ class ActionCommands:
     # ======================================================================== install
     def c_install(self, args):
         opts, pos = self.parse(args)
-        ident, pkg = (pos or [""])[0], " ".join(pos[1:])
+        self.dry = bool(opts.get("--dry-run"))
+        label, hfile = opts.get("--label", ""), opts.get("--hosts-file", "")
+        if label or hfile:   # the hosts come from the label/file, so every word is the package
+            idents, pkg = [], " ".join(pos)
+        else:                # first word: one host, or several joined with commas
+            idents, pkg = split_names(pos[:1]), " ".join(pos[1:])
+        ident = idents[0] if len(idents) == 1 and not (label or hfile) else ""
         list_, js, wait, tmin = opts.get("--list"), opts.get("--json"), not opts.get("--no-wait"), opts.get("--timeout", "15")
         if not tmin.isdigit() or tmin == "0":
             self.ui.usage_die("--timeout takes minutes, for example 15.", "Run: deckhand install --help")
         if js and pkg:
             self.ui.usage_die("--json goes with --list, not with an install.", "Run: deckhand install --help")
+        if len(idents) > 1 or label or hfile:
+            if list_ or js:
+                self.ui.usage_die("--list and --json are for one host.", "Run: deckhand install --help")
+            if not pkg:
+                self.ui.usage_die("Which package?", "deckhand install A,B <package>   or   deckhand install --label <label> <package>")
+            return self._install_many(self.gather_hosts(idents, label, hfile, verb="installs on", same_os=False)[0], pkg)
         if not ident:
             self.ui.usage_die("Which host?", "deckhand install <host> <package>   or   deckhand install <host> --list")
         u = self.ui
@@ -82,10 +98,7 @@ class ActionCommands:
             if not pkg and not list_:
                 u.hint("Install one: deckhand install %s \"<name>\"" % h["name"])
             return 0
-        want = pkg.strip().lower()
-        titles = body.get("software") or []
-        names = lambda t: {(t.get("display_name") or "").lower(), (t.get("name") or "").lower(), (render._sw_pkg(t).get("name") or "").lower()} - {""}
-        pick = [t for t in titles if want in names(t)] or [t for t in titles if any(want in n for n in names(t))]
+        pick = _pick_package(body.get("software") or [], pkg)
         if not pick:
             u.die("Fleet offers no package called '%s' to %s." % (pkg, h["name"]),
                   "See what it can install: deckhand install %s --list" % h["name"],
@@ -112,6 +125,9 @@ class ActionCommands:
         if st == "pending_install":
             u.warn("An install of %s is already pending on %s." % (name, h["name"]))
         u.err.write("\n")
+        if self.dry_stop():
+            u.quiet = u_quiet
+            return 0
         ok = u.confirm("Install %s on %s now?" % (name, h["name"]))
         u.quiet = u_quiet
         if not ok:
@@ -188,3 +204,136 @@ class ActionCommands:
         if logf:
             u.dim("  Saved: %s" % logf)
         return 0 if fst == "installed" else 1
+
+    def _install_many(self, hosts, pkg):
+        """One package on several hosts: each host's own offer is checked, one card, one [y/N], then
+        each install is queued (no waiting: check one with deckhand install <host> --list)."""
+        u = self.ui
+        plan, left_out = [], []
+        for h in hosts:
+            body = self.get(E.host_software(h["id"]), "Listing software for %s" % h["name"], label="Checking %s" % h["name"])
+            pick = _pick_package(body.get("software") or [], pkg)
+            if len(pick) == 1:
+                plan.append((h, pick[0]))
+            else:
+                left_out.append((h, "no package called '%s' in %s" % (pkg, h["team"]) if not pick else
+                                 "'%s' matches several: %s" % (pkg, ", ".join(sorted(render._sw_name(t) for t in pick)))))
+        if not plan:
+            u.die("None of the %d hosts can install '%s'." % (len(hosts), pkg), *["%s: %s" % (h["name"], why) for h, why in left_out[:8]])
+        names_ = sorted({render._sw_name(t) for _, t in plan})
+        u_quiet, u.quiet = u.quiet, False
+        u._e("")
+        u.header("Install %s on %d hosts" % (" / ".join(names_), len(plan)))
+        for h, t in plan[:SHOW_HOSTS]:
+            st = t.get("status") or "-"
+            now = {"installed": "installed (installs again)", "pending_install": "already pending", "failed_install": "last install failed"}.get(st, "not installed")
+            u.kv("", "%s%-20s%s %s%s %s %s%s" % (u.B, h["name"], u.R, u.D, h["status"], u.S["sep"], now, u.R))
+        if len(plan) > SHOW_HOSTS:
+            u.kv("", "%s... and %d more%s" % (u.D, len(plan) - SHOW_HOSTS, u.R))
+        for h, why in left_out:
+            u.warn("Left out %s: %s" % (h["name"], why))
+        u.kv("Runs as", "SYSTEM or root (the package's install script)")
+        off = [h for h, _ in plan if h["status"] != "online"]
+        if off:
+            u.info("%d of %d %s not online; %s when back online." % (len(off), len(plan), "is" if len(off) == 1 else "are",
+                                                                   "it installs" if len(off) == 1 else "they install"))
+        u.err.write("\n")
+        if self.dry_stop():
+            u.quiet = u_quiet
+            return 0
+        ok = u.confirm("Install it on these %d hosts now?" % len(plan))
+        u.quiet = u_quiet
+        if not ok:
+            u.info("Stopped. Nothing was installed.")
+            return 0
+        lines, bad = [], 0
+        for h, t in plan:
+            st, b = self.fleet.call("POST", E.host_software_install(h["id"], t.get("id")), label="Queuing on %s" % h["name"])
+            if 200 <= st < 300:
+                u.ok("Queued on %s" % h["name"])
+                lines.append("%s (id %s): queued %s" % (h["name"], h["id"], render._sw_name(t)))
+            else:
+                bad += 1
+                e = self.fleet.explain("Installing on %s" % h["name"], st, b)
+                u.error(str(e), *e.hints)
+                lines.append("%s (id %s): NOT queued: %s" % (h["name"], h["id"], e.reason or st))
+        logf = self.log_file("install", "%d-hosts" % len(plan))
+        if logf:
+            try:
+                logf.write_text("# install %s at %s\n%s\n" % (pkg, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "\n".join(lines)), encoding="utf-8")
+                u.dim("  Saved: %s" % logf)
+            except OSError:
+                pass
+        u.hint("Fleet installs them one by one as each host checks in. Check one: deckhand install <host> --list")
+        return 1 if bad else 0
+
+    # ======================================================================== move
+    def c_move(self, args):
+        """Moves hosts to another fleet (fleetctl hosts transfer), after one card and [y/N]."""
+        opts, pos = self.parse(args)
+        u = self.ui
+        self.dry = bool(opts.get("--dry-run"))
+        want = opts.get("--fleet") or ""
+        label, hfile = opts.get("--label", ""), opts.get("--hosts-file", "")
+        idents = split_names(pos)
+        if not idents and not label and not hfile:
+            u.usage_die("Which host?", "deckhand move <host> [<host>...] --fleet <name|unassigned>")
+        if not want:
+            u.usage_die("Which fleet? Add --fleet <name>, or --fleet unassigned.", "Run: deckhand move --help")
+        if len(idents) > MOVE_MAX:
+            u.usage_die("deckhand moves at most %d hosts at once." % MOVE_MAX, "For more, use Fleet's Hosts page (select, then Transfer).")
+        try:
+            fid, fname = self.fleet.find_team(want)
+        except FleetError as e:
+            self.fail(e)
+        hosts, _ = self.gather_hosts(idents, label, hfile, verb="moves", same_os=False)
+        todo = [h for h in hosts if (h["team_id"] or 0) != fid]
+        for h in hosts:
+            if h not in todo:
+                u.info("%s is already in %s." % (h["name"], fname))
+        if not todo:
+            return 0
+
+        u_quiet, u.quiet = u.quiet, False   # the card always shows, even with -q
+        u._e("")
+        u.header("Move %s to %s" % (todo[0]["name"] if len(todo) == 1 else "%d hosts" % len(todo), fname))
+        if len(todo) == 1:
+            self.host = todo[0]
+            u.kv("Host", self.host_card_line())
+        else:
+            for h in todo:
+                u.kv("", "%s%-20s%s %sfrom %s%s" % (u.B, h["name"], u.R, u.D, h["team"], u.R))
+        u.kv("From", ", ".join(sorted({h["team"] for h in todo})))
+        u.kv("To", "%s%s%s" % (u.B, fname, u.R))
+        u.warn("The new fleet's policies, software, scripts and profiles apply instead of the old one's, "
+               "from the next check-in (profiles from the old fleet can be removed).")
+        u.err.write("\n")
+        if self.dry_stop():
+            u.quiet = u_quiet
+            return 0
+        ok = u.confirm("Move %s to %s now?" % (todo[0]["name"] if len(todo) == 1 else "these %d hosts" % len(todo), fname))
+        u.quiet = u_quiet
+        if not ok:
+            u.info("Stopped. Nothing was moved.")
+            return 0
+        self.fleet.post(E.HOSTS_TRANSFER, "Moving hosts to %s" % fname, body={"fleet_id": fid or None, "hosts": [h["id"] for h in todo]},
+                        label="Moving to %s" % fname)
+        logf = self.log_file("move", todo[0]["name"] if len(todo) == 1 else "%d-hosts" % len(todo))
+        if logf:
+            try:
+                logf.write_text("# move to %s (fleet id %s) at %s\n%s\n" % (
+                    fname, fid, datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    "\n".join("%s (id %s) from %s" % (h["name"], h["id"], h["team"]) for h in todo)), encoding="utf-8")
+            except OSError:
+                logf = None
+        u.ok("Moved %s to %s." % (todo[0]["name"] if len(todo) == 1 else "%d hosts" % len(todo), fname))
+        if logf:
+            u.dim("  Saved: %s" % logf)
+        return 0
+
+
+def _pick_package(titles, pkg):
+    """The titles a package name matches: exact name first, else every title containing it."""
+    want = pkg.strip().lower()
+    names = lambda t: {(t.get("display_name") or "").lower(), (t.get("name") or "").lower(), (render._sw_pkg(t).get("name") or "").lower()} - {""}
+    return [t for t in titles if want in names(t)] or [t for t in titles if any(want in n for n in names(t))]

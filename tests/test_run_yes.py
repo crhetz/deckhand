@@ -91,11 +91,27 @@ class RunYesTests(unittest.TestCase):
         self.fake.routes[("GET", "/api/v1/fleet/scripts/12?alt=media")] = (200, CHANGES)
         rc, _, err = self.deckhand("run", "PC-0001", "--saved", "Get-DiskDiag.ps1", "--yes", "--no-log")
         self.assertEqual(rc, 0, err)
-        self.assertEqual(self.posts()[-1][1], {"host_id": 7, "script_name": "Get-DiskDiag.ps1", "fleet_id": 3})
+        # --yes sends the text that passed the check, not the name: an edit in Fleet after the check can't run unchecked
+        self.assertEqual(self.posts()[-1][1], {"host_id": 7, "script_contents": READ_ONLY})
         self.fake.requests.clear()
         rc, _, err = self.deckhand("run", "PC-0001", "--saved", "fix.ps1", "--yes")
         self.assertEqual(rc, 2)
         self.assertIn("Remove-Item", err)
+        self.assertEqual(self.runs(), [])
+
+    def test_library_script_without_yes_runs_by_name(self):
+        self.fake.routes[SCRIPTS3] = (200, {"scripts": [{"id": 11, "name": "Get-DiskDiag.ps1"}]})
+        rc, _, err = self.deckhand("run", "PC-0001", "--saved", "Get-DiskDiag.ps1", "--no-log", answers=["y"])
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.posts()[-1][1], {"host_id": 7, "script_name": "Get-DiskDiag.ps1", "fleet_id": 3})
+
+    def test_library_script_too_big_to_send_refuses_yes(self):
+        big = READ_ONLY + ("# padding\n" * 1100)
+        self.fake.routes[SCRIPTS3] = (200, {"scripts": [{"id": 11, "name": "Get-BigDiag.ps1"}]})
+        self.fake.routes[("GET", "/api/v1/fleet/scripts/11?alt=media")] = (200, big)
+        rc, _, err = self.deckhand("run", "PC-0001", "--saved", "Get-BigDiag.ps1", "--yes", "--no-log")
+        self.assertEqual(rc, 2, err)
+        self.assertIn("10,000", err)
         self.assertEqual(self.runs(), [])
 
     def test_list_with_yes_is_a_usage_error(self):
@@ -149,6 +165,35 @@ class ReadOnlyRuleTests(unittest.TestCase):
                 "(Invoke-CimMethod -InputObject $p -MethodName GetOwner).User\nFormat-List | Out-String\n"
                 "function Add-Row($x) { $o.Add($x) | Out-Null }\nAdd-Row 1\n$cdp.Format($false)\n")
         self.assertTrue(self.ro(text)[0], self.ro(text)[1])
+
+    def test_powershell_that_used_to_pass(self):
+        """2.6.0: aliases, code run from text, cmd /c, nested PowerShell, & on a quoted command,
+        .NET/WMI methods, Tee-Object, and one Get method no longer clearing another call."""
+        for code in ("iex 'Remove-Item C:\\x'", "& 'Remove-Item' C:\\x", "& \"$env:SystemRoot\\System32\\shutdown.exe\" /r",
+                     "$c = 'x'; Invoke-Expression $c", "[scriptblock]::Create($t).Invoke()",
+                     "ri C:\\x -Force", "del C:\\x", "rd /s /q C:\\x", "kill -Name explorer", "Get-Process x | spps",
+                     "cmd /c del C:\\x", "powershell -enc ZQBjAGgAbwA=", "pwsh -Command Stop-Computer",
+                     "(Get-Item C:\\x).Delete()", "$p.Kill()", "Get-Process | Tee-Object C:\\x.txt",
+                     "Invoke-CimMethod -ClassName Win32_OperatingSystem -MethodName GetX; Invoke-CimMethod -MethodName Reboot"):
+            self.assertFalse(self.ro("# read-only\n" + code + "\n")[0], code)
+
+    def test_powershell_that_stays_read_only(self):
+        text = ("# read-only\n$sw = [Diagnostics.Stopwatch]::StartNew(); $sw.Stop()\n$row = @{ Start = 1; Name = 2 }\n"
+                "$sb = { Get-Service }\n& $sb\n$ds = & \"$env:SystemRoot\\System32\\dsregcmd.exe\" /status\n"
+                "$ms = New-Object IO.MemoryStream; $fs.CopyTo($ms)\n")
+        self.assertTrue(self.ro(text)[0], self.ro(text)[1])
+
+    def test_shell_that_used_to_pass(self):
+        for code in ("bash -c 'rm -rf /tmp/x'", "find /tmp -name x -delete", "ls | xargs rm", "sed -i '' s/a/b/ /etc/hosts",
+                     "osascript -e 'beep'", "eval \"$cmd\"", "x=$(rm -f /tmp/y)", "if true; then rm -f /tmp/y; fi",
+                     "python3 -c 'print(1)'", "curl -o /tmp/x https://example.test", "wget https://example.test",
+                     "diskutil eraseDisk APFS X disk2", "security delete-generic-password -s x"):
+            self.assertFalse(self.ro("# read-only\n%s\n" % code, "sh")[0], code)
+
+    def test_shell_that_stays_read_only(self):
+        text = ("#!/bin/sh\n# read-only\nx=$(sw_vers -productVersion)\nif command -v jq >/dev/null; then echo ok; fi\n"
+                "curl -s https://example.test | head\nfind /Applications -maxdepth 1 -name '*.app'\nsed -n 1p /etc/hosts\n")
+        self.assertTrue(self.ro(text, "sh")[0], self.ro(text, "sh")[1])
 
     def test_shell(self):
         self.assertTrue(self.ro("#!/bin/sh\n# read-only\nsw_vers 2>/dev/null\necho \"$# args\" >&2\n", "sh")[0])

@@ -88,11 +88,21 @@ class V23(unittest.TestCase):
         t = {"id": 5, "name": "Google Chrome", "source": "programs", "hosts_count": 1,
              "versions": [{"id": 50, "version": "120.0.1"}, {"id": 51, "version": "99.0"}]}
         self.route(E.software_titles(None, query="chrome", per_page=50), {"software_titles": [t]})
+        # 2.6.0: the title's own page has every version's count: one call, not one per version.
+        self.route(E.software_title(5), {"software_title": dict(t, versions=[{"id": 50, "version": "120.0.1", "hosts_count": 1},
+                                                                             {"id": 51, "version": "99.0", "hosts_count": 4}])})
+        rc, out, err = self.deckhand("software", "chrome")
+        self.assertEqual(rc, 0, err)
+        self.assertLess(out.index("120.0.1"), out.index("99.0"))
+        self.assertIn("4", out.split("99.0", 1)[1].split("\n")[0])
+        self.assertFalse([r for r in self.fake.requests if "/hosts/count" in r[1]])
+        # A title page without counts (older Fleet): one count per version, as before.
+        self.route(E.software_title(5), {"software_title": t})
         self.route(E.hosts_count(None, [("software_version_id", 50)]), {"count": 1})
         self.route(E.hosts_count(None, [("software_version_id", 51)]), {"count": 0})
         rc, out, err = self.deckhand("software", "chrome")
         self.assertEqual(rc, 0, err)
-        self.assertLess(out.index("120.0.1"), out.index("99.0"))
+        self.assertTrue([r for r in self.fake.requests if "/hosts/count" in r[1]])
         self.route(E.hosts(500, extra=[("software_title_id", 5)]), {"hosts": [PC]})
         self.route(E.hosts(500, extra=[]), {"hosts": [PC, MAC, OFF]})
         rc, out, err = self.deckhand("sw", "chrome", "--missing", "--csv")
