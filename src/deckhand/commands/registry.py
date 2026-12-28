@@ -40,7 +40,8 @@ class Cmd:
     aliases: tuple = ()
 
 
-JSON = Opt("--json", "Print Fleet's raw JSON")
+JSON = Opt("--json", "The answer as JSON: {deckhand: 1, kind, data}")
+RAW = Opt("--raw", "Fleet's own answer, as it sent it (no deckhand envelope)")
 FLEET = Opt("--fleet", "One fleet (by name, or unassigned)", "fleet")
 CSV = Opt("--csv", "Comma-separated output for a spreadsheet")
 HOST = Arg("host", "host name or serial")
@@ -54,7 +55,7 @@ COMMANDS_SPEC = (
     # ---------------------------------------------------------------- Hosts
     Cmd("host", "Hosts", "One host at a glance",
         (("host <name|serial>", "One host at a glance: status, OS, user, policies, labels"),),
-        (Opt("--all", "Show built-in labels and every label"), JSON), (HOST,)),
+        (Opt("--all", "Show built-in labels and every label"), JSON, RAW), (HOST,)),
     Cmd("hosts", "Hosts", "Find hosts by name, serial, user or IP",
         (("hosts [search]", "Find hosts by name, serial, user or IP"),
          ("hosts --failing <policy>", "Filters: --failing, --mdm-pending, --not-seen 7d, --csv")),
@@ -63,7 +64,7 @@ COMMANDS_SPEC = (
          Opt("--mdm-pending", "MDM enrollment pending"), Opt("--mdm-off", "MDM not turned on"),
          Opt("--not-seen", "Offline for at least this long (7d, 12h)", "text"),
          Opt("--low-disk", "Less than this many GB free (Premium)", "number"),
-         Opt("--limit", "Show up to n hosts (default 50)", "number"), CSV, JSON),
+         Opt("--limit", "Show up to n hosts (default 50)", "number"), CSV, JSON, RAW),
         (Arg("text", "search"),), ("ls",)),
     Cmd("open", "Hosts", "Open a host (or Fleet) in your browser",
         (("open [name|serial]", "Open a host (or Fleet) in your browser"),), (Opt("--url", "Open any link", "text"),), (HOST,)),
@@ -83,14 +84,15 @@ COMMANDS_SPEC = (
     Cmd("serve", "Hosts", "Support desk: curated checks and fixes",
         (("serve", "Support desk: look up a person or PC, curated checks and fixes"),),
         (Opt("--port", "Port", "number"), Opt("--no-open", "Print the link"), Opt("--keep", "Keep running after the window closes"),
-         Opt("--check", "Check the support file"), Opt("--example", "Print an example support file")), (), ("desk",)),
+         Opt("--look", "The page to open: classic or your team's (default: the serve_look setting)", "text"),
+         Opt("--check", "Check the support file"), Opt("--live", "With --check: look up every name in Fleet too"), Opt("--example", "Print an example support file")), (), ("desk",)),
     # ---------------------------------------------------------------- Questions for PCs (read-only)
     Cmd("ask", "Questions for PCs", "Ask PCs a question now (live, read-only)",
         (("ask <host> <question|sql>", "Ask a PC now: a saved question (network, disk, ...) or SQL"),
          ("ask --label <label> <question>", "Ask every PC in a label; --list shows the saved questions")),
         (Opt("--label", "Every host in a label", "text"), Opt("--report", "Run a saved Fleet report by name", "text"),
          Opt("--list", "List the saved questions", short="-l"),
-         CSV, JSON), (HOST, Arg("text", "question name or SQL"))),
+         CSV, JSON, RAW), (HOST, Arg("text", "question name or SQL"))),
     Cmd("software", "Questions for PCs", "Who has an app, which versions, who is missing it",
         (("software <name>", "Which versions of an app are out there, and on how many PCs"),
          ("software <name> --missing", "PCs without it; --hosts lists the PCs on each version")),
@@ -100,28 +102,28 @@ COMMANDS_SPEC = (
         (("csp <host> <CSP path>", "Read a Windows MDM policy value (CSP Get only, never a change)"),),
         (JSON,), (HOST, Arg("text", "CSP path, e.g. ./Device/Vendor/MSFT/Policy/Result/...")),),
     # ---------------------------------------------------------------- Scripts on PCs
-    Cmd("run", "Scripts on PCs", "Run a script on hosts: diag folder, fleet library or a file (asks first)",
-        (("run <host> [name]", "Run a script by name from {diag_dir} or the fleet library (asks first)"),
+    Cmd("run", "Scripts on PCs", "Run a script on hosts: diag folder, fleet library or a file (asks unless read-only)",
+        (("run <host> [name]", "Run a script by name from {diag_dir} or the fleet library (asks unless read-only)"),
          ("run <host> <file.ps1>", "Run any script file; no name = pick from a list; --list shows them"),
-         ("run <host> <host>... <name>", "Several hosts (or A,B  --label  --hosts-file): one y/N, in parallel")),
+         ("run <host> <host>... <name>", "Several hosts (or A,B  --label  --hosts-file): one y/N at most, in parallel")),
         (Opt("--list", "List the scripts it can run", short="-l"), Opt("--saved", "Only the fleet library", "text"),
          LABEL, HOSTS_FILE,
          Opt("--online-only", "Leave out hosts that are not online"), Opt("--parallel", "Runs at a time (default 8)", "number"),
-         Opt("--yes", "Skip the y/N for a read-only script (the card still shows)", short="-y"),
+         Opt("--yes", "Stop unless the script is read-only (read-only runs never ask)", short="-y"),
          Opt("--wait-busy", "If another script is running there, retry each minute for this long (30m)", "text"),
          DRY, Opt("--no-log", "Don't save the output")),
         (HOST, Arg("script", "script name or file", globs=("ps1", "sh"))), ("diag",)),
     Cmd("install", "Scripts on PCs", "Install a package on a host (asks first)",
         (("install <host> <package>", "Install a Fleet package on a host (asks first)"),
          ("install A,B <package>", "Several hosts (or --label, --hosts-file): one y/N, queued on each")),
-        (Opt("--list", "What the host can install", short="-l"), Opt("--no-wait", "Queue and return"), JSON,
+        (Opt("--list", "What the host can install", short="-l"), Opt("--no-wait", "Queue and return"), JSON, RAW,
          Opt("--timeout", "Minutes to wait", "number"), LABEL, HOSTS_FILE, DRY), (HOST, Arg("text", "package name"))),
     Cmd("cancel", "Scripts on PCs", "Cancel a host's queued scripts and installs (asks first)",
         (("cancel <host>", "Cancel what is queued on a host: scripts, installs (asks first)"),
          ("cancel <host> --scripts-only", "Only queued scripts; --list shows the queue"),
          ("cancel A,B  --label  --hosts-file", "Several hosts: one card, one y/N")),
         (Opt("--scripts-only", "Only scripts, leave installs queued"), Opt("--list", "Show the queue, cancel nothing", short="-l"),
-         JSON, LABEL, HOSTS_FILE, DRY), (HOST,)),
+         JSON, RAW, LABEL, HOSTS_FILE, DRY), (HOST,)),
     Cmd("lint", "Scripts on PCs", "Check a script before it runs: size, read-only, diag format",
         (("lint <script>", "Check a script: size, read-only, diag format (changes nothing)"),
          ("lint <script> --split", "Cut a diag that is too big into parts at its sections")),
@@ -131,11 +133,11 @@ COMMANDS_SPEC = (
     Cmd("scripts", "Scripts on PCs", "List a fleet's script library",
         (("scripts [--fleet <name>]", "List a fleet's script library (default {default_fleet})"),
          ("scripts --host <host>", "Scripts a host can run, with each one's last run")),
-        (FLEET, Opt("--host", "One host's scripts", "host"), JSON), (), ("script",)),
+        (FLEET, Opt("--host", "One host's scripts", "host"), JSON, RAW), (), ("script",)),
     # ---------------------------------------------------------------- Labels and access
     Cmd("labels", "Labels and access", "List labels, or the hosts in one",
         (("labels [name]", "List labels, or the hosts in one label"),),
-        (Opt("--all", "Include built-in labels"), JSON), (Arg("text", "label"),), ("label",)),
+        (Opt("--all", "Include built-in labels"), JSON, RAW), (Arg("text", "label"),), ("label",)),
     Cmd("access", "Labels and access", "Who has which Fleet role, and where",
         (("access [person|fleet]", "Who has which Fleet role, per fleet (read-only)"),),
         (Opt("--api-only", "Only API-only users"), CSV, JSON), (Arg("text", "person or fleet"),)),
@@ -172,6 +174,7 @@ COMMANDS_SPEC = (
     Cmd("logs", "Setup", "What deckhand saved: runs, installs, moves, ship (newest first)",
         (("logs [host|name]", "What deckhand saved: runs, installs, moves (--last prints the newest)"),),
         (Opt("--last", "Print the newest log (for a host or name, if given)"), Opt("--open", "Open the log folder"),
+         Opt("--changes", "The audit log: what deckhand changed on PCs, who and when"),
          Opt("--limit", "Show up to n logs (default 20)", "number"), CSV, JSON), (Arg("text", "host or script name"),)),
     # ---------------------------------------------------------------- Setup
     Cmd("login", "Setup", "Step-by-step setup: Fleet URL, token, then what's missing",

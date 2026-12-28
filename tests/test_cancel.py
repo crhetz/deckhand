@@ -1,6 +1,7 @@
 """deckhand cancel: lists a host's queue, asks y/N, cancels last first, reports what it could not cancel."""
-import json
 import unittest
+
+from test_commands import jdata
 
 import test_commands as tc
 
@@ -94,7 +95,7 @@ class CancelTests(unittest.TestCase):
         self.assertIn("Setup-Step.ps1", out)
         self.assertIn("Zoom", out)
         rc, out, _ = self.deckhand("cancel", "PC-0001", "--scripts-only", "--json")
-        self.assertEqual([a["uuid"] for a in json.loads(out)], ["e-1"])
+        self.assertEqual([a["uuid"] for a in jdata(out)], ["e-1"])
         self.assertEqual(self.deletes(), [])
 
     def test_needs_a_host(self):

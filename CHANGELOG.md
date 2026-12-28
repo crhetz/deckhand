@@ -1,5 +1,53 @@
 # Changelog
 
+## 3.2.0 (2026-12-28)
+The first release after 2.7.0. 2.7.1, 3.0.0 and 3.1.0 were never released; what they had for this repo is in here. Three things change shape; they are marked **changed**.
+
+### Read-only check: an allow-list, read by PowerShell's own parser (**changed**)
+- A script is read-only only when a comment says so and everything it calls is on the read-only list (`data/readonly-allow.json`). The older rules must pass too. PowerShell scripts are read by PowerShell's own parser on this computer, which never runs them.
+- `run`, `lint`, `run --list` and the support desk use this one check. `deckhand lint` names each call that is not on the list. Some scripts that passed before now ask `[y/N]`, for example those with `Add-Type` or `& $variable`.
+- Without PowerShell on this computer the older rules decide alone, and the line that says there is no question says that too.
+
+### One safety path, one audit log (**changed**)
+- `run`, `install`, `cancel`, `move` and `fx` draw the card and ask in one place. The card of a run, install, cancel or move also says how to undo it and how to check it.
+- Every change writes a line per PC to `log_dir/changes-YYYYMM.jsonl`: when, who (from Fleet), PC, action, target, result, whether it asked, and the log file. `deckhand logs --changes [host]` shows them. For `fx` it keeps the fleetctl command and the names of its options, never their values.
+- The support desk writes there instead of `support-YYYYMM.log`.
+
+### `--json` has one shape (**changed**)
+- Every `--json` answer is `{"deckhand": 1, "kind": "...", "data": ...}`. Scripts that read `--json` need `.data`. `--raw` gives Fleet's own answer on host, hosts, install, cancel, scripts, labels and ask.
+
+### serve
+- `serve --check --live` looks up every script, report, package, policy and label the support file names in Fleet. It exits 1 when one is in no fleet or a package name fits several, and warns when only some fleets lack it. A fleet with none of the items is one line. It only reads.
+- Your Fleet role is read again every 5 minutes instead of once per start. A report that was deleted and made again in Fleet is found without a restart.
+- A team can have its own page: `page: ./folder` in the support file names a folder next to it, and that folder's `page.json` lists the page's files. `--look <name>` or the `serve_look` setting opens it; `classic` stays the default. The rules for who sees what and what asks first are the server's, whatever the page.
+- `aliases:` on an area or action in the support file gives a page's search more words.
+
+### serve: safer
+- The link in the window no longer holds the session key, which other programs on the PC could read from the command line. It holds a ticket that works once, for 60 seconds (10 minutes with `--no-open`).
+- Recent PCs, with names and emails, are kept until the window closes and not on disk. The old list is removed the first time the page opens.
+- Only listed files are served, and each page has its own content policy.
+- Scripts are queued in Fleet and followed by their id, so no request is held open for minutes. A script on an offline PC is refused rather than queued for later. One without an answer after 10 minutes is said to be still queued, with the command to cancel it.
+- Waiting for an install asks Fleet every 5 seconds at first and every 30 later.
+
+### run: read-only scripts run without a question
+- A script that passes the read-only check now runs right after the card, with no `[y/N]` and without a terminal, on one host or several. Anything that may change a PC still asks, and no option skips that.
+- The card has a Kind line: read-only, or why the script may change the PC. The log says whether it asked. `--dry-run` shows the card without running.
+- A read-only library script is sent as the text that was checked, as `--yes` already did. One that can't be read, or is over the 10,000 characters Fleet takes for sent text, asks first and then runs by name.
+- **If you use `--yes`:** it still works for read-only scripts, but is no longer needed. It never skips a question; it only insists, so a script that is not read-only stops with the reasons instead of asking. The "Confirmation skipped (--yes)" line on screen and in logs is now "Read-only: running without a question" and "not asked: ...".
+
+### serve: a change can't die with the window
+- Closing the desk's window no longer stops a run that is still going. The server stops when the page has gone away and no run is left, and says in the terminal what it is waiting for. Before, closing the window during a reinstall could leave the PC with the app removed and never put back.
+- Closing the window during a run that may change a PC warns first. Ctrl+C names the run and asks `[y/N]` (Enter, or Ctrl+C again, keeps the desk open); without a terminal the desk stops when the run ends.
+- A support PC that slept is not taken for a closed window: after waking, the page gets the full minute and a half again. Waiting for an install counts checks, not clock time, so sleep doesn't use it up.
+- Reinstall: once the app is removed, asking for the install is tried up to 3 times, one failed status check no longer ends the run, and a lost answer to the removal is followed up. If the install still can't be asked for, the desk says that the PC does not have the app now.
+- The audit log gets a line when a run starts (`"state": "started"`) and one when it ends, with the same `run` id, so a run cut short leaves a trace. If the log can't be written, the page and the terminal say so.
+
+### serve: one change per PC, and no one-click changes
+- One script or software run at a time per PC. A second one is refused and names the one that is running. Reports and refetch still run alongside.
+- A script without `asks_first` must pass the same read-only check as `run`, on Fleet's copy, right before each run. If it doesn't pass or can't be read, the desk says why and asks first.
+- `serve --check` warns about scripts without `asks_first` that will ask (it reads them from your gitops repo clone, without calling Fleet), and about scripts and installs on a Help Desk or IT Support list, which Fleet refuses for those roles.
+- Screen readers hear when a run starts, ends or is refused, and Tab stays inside the confirmation.
+
 ## 2.7.0 (2026-12-21)
 ### fx: fleetctl with your deckhand login
 - `deckhand fx <fleetctl command>` runs fleetctl (the version matching the server) with the token deckhand already keeps in the OS secret store, so fleetctl needs no login of its own. Everything after `fx` goes to fleetctl untouched, and fleetctl's exit code comes back.

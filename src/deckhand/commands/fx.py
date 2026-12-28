@@ -22,6 +22,7 @@ import sys
 from .. import endpoints as E
 from .. import secrets
 from ..api import FleetError
+from ..change import Change
 from ..gitops import ctlconfig
 
 REFUSED = {
@@ -64,6 +65,13 @@ def classify(args):
     return "change"
 
 
+def audit_text(args):
+    """What the audit log keeps of a fleetctl command: the command and the names of its flags. Never a
+    value: it could be a password (fleetctl user create --password ...)."""
+    words = [w for w in verb(args) if w]
+    return " ".join(["fleetctl"] + words + sorted({a.split("=", 1)[0] for a in args if a.startswith("-") and a != "-"}))
+
+
 class FxCommands:
     # ======================================================================== fx
     def c_fx(self, args):
@@ -87,21 +95,23 @@ class FxCommands:
                         "Check a change: deckhand fx %s --dry-run" % " ".join(args))
         cmd, sub = verb(args)
         exe, ver = self._fx_fleetctl()
-        if kind in ("change", "cant-undo"):
-            quiet, u.quiet = u.quiet, False  # the card always shows, even with -q
-            u._e("")
-            u.header("fleetctl can change Fleet or PCs")
-            u.kv("Fleet", self.cfg.fleet_url)
-            u.kv("Command", "fleetctl " + " ".join(args))
-            u.kv("fleetctl", "%s (server %s)" % (exe, ver))
-            if kind == "cant-undo":
-                u.warn("fleetctl %s %s can't be undone." % (cmd, sub))
-            u.err.write("\n")
-            ok = u.confirm("Run it?")
-            u.quiet = quiet
-            if not ok:
-                u.info("Nothing was run.")
-                return 1
+        if kind not in ("change", "cant-undo"):
+            return self._fx_run(cmd, exe, args)
+        ch = Change("fx", audit_text(args), "fleetctl can change Fleet or PCs", [], "Run it?", stopped="Nothing was run.", stopped_rc=1)
+        ch.kv("Fleet", self.cfg.fleet_url)
+        ch.kv("Command", "fleetctl " + " ".join(args))
+        ch.kv("fleetctl", "%s (server %s)" % (exe, ver))
+        if kind == "cant-undo":
+            ch.warn("fleetctl %s %s can't be undone." % (cmd, sub))
+
+        def act():
+            rc = self._fx_run(cmd, exe, args)
+            ch.done({}, "exit %s" % rc)
+            return rc
+        return self.apply_change(ch, act)
+
+    def _fx_run(self, cmd, exe, args):
+        u = self.ui
         if cmd in NO_TOKEN:
             return self._fx_call([str(exe), *args], None)
         tok, _src = secrets.load_token()

@@ -163,6 +163,14 @@ def scripts(fleet_id):
 
 
 SCRIPT_RUN_SYNC = BASE + "/scripts/run/sync"
+# Queues a script and answers at once with {"host_id", "execution_id"} (fleet-v5.0.0 server/fleet/api_scripts.go
+# RunScriptResponse). Unlike run/sync it also queues for an offline host; the caller must refuse that.
+SCRIPT_RUN = BASE + "/scripts/run"
+
+
+def script_result(execution_id):
+    """GetScriptResultResponse: exit_code is null until the host has answered."""
+    return BASE + "/scripts/results/" + quote(execution_id)
 
 
 def script_contents(script_id):

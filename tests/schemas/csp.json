@@ -1,0 +1,31 @@
+{
+  "$comment": "deckhand --json data for kind csp (envelope: {deckhand: 1, kind, data})",
+  "type": "object",
+  "required": [
+    "host",
+    "path",
+    "status",
+    "value",
+    "enrollment"
+  ],
+  "properties": {
+    "host": {
+      "type": "string"
+    },
+    "path": {
+      "type": "string"
+    },
+    "status": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "value": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  }
+}

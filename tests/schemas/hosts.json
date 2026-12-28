@@ -1,0 +1,19 @@
+{
+  "$comment": "deckhand --json data for kind hosts (envelope: {deckhand: 1, kind, data})",
+  "type": "object",
+  "required": [
+    "hosts"
+  ],
+  "properties": {
+    "hosts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {}
+      }
+    }
+  }
+}

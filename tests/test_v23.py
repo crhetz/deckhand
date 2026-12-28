@@ -7,6 +7,8 @@ import subprocess
 import sys
 import textwrap
 import unittest
+
+from test_commands import jdata
 from pathlib import Path
 from unittest import mock
 
@@ -42,7 +44,7 @@ class V23(unittest.TestCase):
     def test_ask_sql_json_and_offline(self):
         self.route(E.host_live_query(7), {"status": "online", "rows": [{"a": "1"}]}, "POST")
         rc, out, _ = self.deckhand("ask", "PC-0001", "SELECT 1 AS a", "--json")
-        self.assertEqual(json.loads(out), [{"a": "1"}])
+        self.assertEqual(jdata(out), [{"a": "1"}])
         self.route(E.host_live_query(9), {"status": "offline", "rows": None}, "POST")
         self.assertEqual(self.deckhand("ask", "PC-0003", "uptime")[0], 4)
 
@@ -96,6 +98,9 @@ class V23(unittest.TestCase):
         self.assertLess(out.index("120.0.1"), out.index("99.0"))
         self.assertIn("4", out.split("99.0", 1)[1].split("\n")[0])
         self.assertFalse([r for r in self.fake.requests if "/hosts/count" in r[1]])
+        rc, out, err = self.deckhand("software", "chrome", "--json")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(jdata(out, "software")[0]["Version"], "120.0.1")
         # A title page without counts (older Fleet): one count per version, as before.
         self.route(E.software_title(5), {"software_title": t})
         self.route(E.hosts_count(None, [("software_version_id", 50)]), {"count": 1})
@@ -117,8 +122,8 @@ class V23(unittest.TestCase):
                                                                           "raw_mdm_command_output": raw}]}, "POST")
         rc, out, err = self.deckhand("csp", "PC-0001", "./Device/Vendor/MSFT/Policy/Result/Update/AllowAutoUpdate", "--json")
         self.assertEqual(rc, 0, err)
-        self.assertEqual(json.loads(out)["value"], "1")
-        self.assertEqual(json.loads(out)["status"], "200")
+        self.assertEqual(jdata(out)["value"], "1")
+        self.assertEqual(jdata(out)["status"], "200")
         self.assertEqual(self.deckhand("csp", "PC-0001", "./Device/x'; DROP")[0], 2)
         self.assertEqual(self.deckhand("csp", "MAC-0002", "./Device/Vendor/MSFT/A")[0], 1)
 
@@ -131,6 +136,9 @@ class V23(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertIn("Fix.ps1", out)
         self.assertIn("queued", out)
+        rc, out, err = self.deckhand("activity", "PC-0001", "--json")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(jdata(out, "activity")["past"][0]["details"]["script_name"], "Fix.ps1")
 
     def test_access_filters_by_fleet_and_403(self):
         self.route(E.users(), {"users": [{"name": "Ann", "email": "ann@acme.test", "global_role": "admin"},
@@ -140,6 +148,9 @@ class V23(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertIn("Bo", out)
         self.assertNotIn("Cy", out)
+        rc, out, err = self.deckhand("access", "pilot", "--json")
+        self.assertEqual([r["Name"] for r in jdata(out, "access")], ["Ann", "Bo"])   # Ann is a global admin
+        self.assertEqual(self.deckhand("access", "pilot", "--raw")[0], 2)   # --raw only where the data is Fleet's own answer
         self.route(E.users(), {"message": "forbidden"}, status=403)
         rc, _, err = self.deckhand("access")
         self.assertEqual(rc, 1)
@@ -209,7 +220,7 @@ class V23(unittest.TestCase):
         self.make_repo()
         rc, out, err = self.deckhand("drift", "--json")
         self.assertEqual(rc, 1, err)
-        d = {(x["scope"], x["kind"], x["name"], x["side"]) for x in json.loads(out)["differences"]}
+        d = {(x["scope"], x["kind"], x["name"], x["side"]) for x in jdata(out)["differences"]}
         self.assertIn(("Global", "label", "UI label", "fleet"), d)
         self.assertIn(("Global", "report", "UI report", "fleet"), d)
         self.assertIn(("Pilot", "policy", "UI policy", "fleet"), d)
@@ -218,7 +229,7 @@ class V23(unittest.TestCase):
         self.assertIn(("Main", "fleet", "Main", "fleet"), d)
         self.assertNotIn(("Global", "label", "All Hosts", "fleet"), d)
         self.assertNotIn(("Pilot", "policy", "Global one", "fleet"), d)  # inherited, not the fleet's own
-        notes = json.loads(out)["not_compared"]
+        notes = jdata(out)["not_compared"]
         self.assertTrue(any("Pilot: reports" in n for n in notes))
         rc, out, err = self.deckhand("drift", "--fleet", "pilot")
         self.assertEqual(rc, 1, err)

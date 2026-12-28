@@ -8,6 +8,7 @@ Long lists are read page by page (get_all), never cut at the first page.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import ssl
@@ -172,7 +173,7 @@ class Fleet:
                     return r.status, r.read(), None
             except urllib.error.HTTPError as e:
                 return e.code, e.read(), (e.headers or {}).get("Retry-After")
-            except (urllib.error.URLError, OSError) as e:
+            except (urllib.error.URLError, OSError, http.client.HTTPException) as e:   # HTTPException: cut off mid-answer
                 return 0, str(getattr(e, "reason", e)).encode(), None
 
         status, raw, after = self.ui.spin(label, go) if self.ui else go()

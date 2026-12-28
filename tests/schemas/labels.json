@@ -1,0 +1,20 @@
+{
+  "$comment": "deckhand --json data for kind labels (envelope: {deckhand: 1, kind, data})",
+  "type": "object",
+  "required": [
+    "labels"
+  ],
+  "properties": {
+    "labels": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {}
+      }
+    }
+  }
+}

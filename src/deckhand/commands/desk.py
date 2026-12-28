@@ -4,7 +4,12 @@ from __future__ import annotations
 import sys
 import threading
 
-from .. import browser, support
+from .. import browser, desklook, support
+from ..ui import is_terminal
+
+
+def _names(runs):
+    return ", ".join("%s on %s" % (r["title"], r["host"]) for r in runs)
 
 
 class DeskCommands:
@@ -17,16 +22,26 @@ class DeskCommands:
         if opts.get("--port") and not 1024 <= port <= 65535:
             self.ui.usage_die("--port takes a number from 1024 to 65535.", "Run: deckhand serve --help")
         open_it, check, idle = not opts.get("--no-open"), opts.get("--check"), not opts.get("--keep")
+        live = bool(opts.get("--live"))
+        if live and not check:
+            self.ui.usage_die("--live goes with --check.", "Run: deckhand serve --check --live")
+        look = opts.get("--look") or self.cfg.serve_look
         u = self.ui
         try:
             sup = support.load(self.cfg.support_file)
+            looks = desklook.looks(sup)
         except support.SupportError as e:
             u.die(str(e), *e.hints)
+        if look not in looks:
+            u.usage_die("There is no page called %s here. This support file has: %s." % (look, ", ".join(looks)),
+                        "Pick one with --look, or in the serve_look setting. A team's own page comes from page: in %s." % sup["path"])
+        look = looks[look]
         if check:
-            return self._serve_check(sup)
-        from .. import dex, serve
+            return self._serve_check(sup, live)
+        from .. import dex, serve, supportjobs
         logo = dex.logo_data(self.cfg.logo)
-        desk = serve.Desk(self.fleet, sup, logo=logo, color=self.cfg.team_color, team_name=self.cfg.team_name, log_dir=self.cfg.log_dir)
+        desk = serve.Desk(self.fleet, sup, logo=logo, color=self.cfg.team_color, team_name=self.cfg.team_name, look=look,
+                          jobs=supportjobs.Jobs(self.fleet, self.cfg.log_dir, warn=u.warn))
         me = desk.whoami()
         tier = support.best_role(me)
         if tier < 0:
@@ -41,28 +56,56 @@ class DeskCommands:
         u.dim("  List: %s" % sup["path"])
         if open_it:
             try:
-                browser.open_app(srv.url, self.cfg.browser)
+                browser.open_app(srv.link(), self.cfg.browser, size=look.window)
                 u.dim("  Opened as an app window in %s. Close the window to stop%s." % (self.cfg.browser, "" if idle else " (or press Ctrl+C)"))
             except browser.BrowserError as e:
                 u.warn("Could not open an app window: %s." % e)
-                u.hint("Open this link yourself (it holds a one-time key; don't share it):")
-                self.out(srv.url)
+                self._print_link(srv)
         else:
-            u.hint("Open this link (it holds a one-time key; don't share it):")
-            self.out(srv.url)
+            self._print_link(srv)
         u.dim("  Press Ctrl+C to stop.")
         try:
-            why = srv.serve(idle_s=serve.IDLE_S if idle else 0, stop=threading.Event())
+            why = srv.serve(idle_s=serve.IDLE_S if idle else 0, stop=threading.Event(), ask_stop=self._ask_stop,
+                            on_hold=lambda runs: u.warn("Still running: %s. The desk stops when it is done; keep this terminal open." % _names(runs)))
         except KeyboardInterrupt:
             why = "stopped"
         u.ok("Support desk %s." % ("closed with its window" if why == "closed" else "stopped"))
         return 0
 
-    def _serve_check(self, sup):
+    def _print_link(self, srv):
+        from ..serve import TICKET_PRINTED_S
+        self.ui.hint("Open this link yourself (it works once, in the next %d minutes; don't share it):" % (TICKET_PRINTED_S // 60))
+        self.out(srv.link(TICKET_PRINTED_S))
+
+    def _ask_stop(self, runs):
+        """Ctrl+C while runs are going. Enter, or Ctrl+C again, keeps the desk open."""
+        u = self.ui
+        u.warn("Still running: %s." % _names(runs))
+        if not is_terminal(u.stdin):
+            u.hint("No terminal to ask on, so the desk stops when it is done.")
+            return "wait"
+        u.hint("Stopping now can leave it half done, such as an app removed and not put back.")
+        try:
+            return "stop" if u.confirm("Stop anyway?") else "stay"
+        except KeyboardInterrupt:
+            return "stay"
+
+    def _serve_check(self, sup, live=False):
         u = self.ui
         u.ok("%s is valid: %d areas, %d actions." % (sup["path"], len(sup["areas"]), len(sup["actions"])))
         for t, name in enumerate(support.TIERS):
             acts = support.visible(sup, t)
             u.kv(support.TIER_NAMES[name], ", ".join(a["title"] for a in acts.values()) or "nothing")
-        u.dim("  Names of scripts, reports and packages are checked against Fleet when they run.")
-        return 0
+        for what, why in support.warnings(sup, self.cfg.repo):
+            u.warn("%s %s" % (what, why))
+        if not live:
+            u.dim("  To look up every name in Fleet too: deckhand serve --check --live")
+            return 0
+        from .. import deskcheck
+        found, fleets = deskcheck.live(self.fleet, sup)
+        for level, what, why in found:
+            {"bad": u.error, "warn": u.warn, "info": u.info}[level]("%s %s." % (what, why))
+        bad = sum(x[0] == "bad" for x in found)
+        if not bad:
+            u.ok("Every name in it is in Fleet (%d fleets looked at%s)." % (fleets, "; see the gaps above" if found else ""))
+        return 1 if bad else 0

@@ -54,7 +54,7 @@ def is_diag(name, text):
 def lint(text, name):
     text = _normalize(text)
     kind = readonly.kind_of(name)
-    ro, reasons = readonly.check(text, kind)
+    ro, reasons, how = readonly.check_full(text, kind)
     diag = is_diag(name, text)
     r = Result(name, kind, len(text), len(strip(text, kind)), ro, reasons, diag)
     def c(state, check, detail):
@@ -72,11 +72,12 @@ def lint(text, name):
         c("PASS", "size", "%d of %d characters" % (r.chars, LIMIT))
 
     if ro:
-        c("PASS", "read-only", "a comment says read-only and no line changes the PC")
+        c("PASS", "read-only", "a comment says read-only and everything it calls is on the read-only list")
     else:
         why = "; ".join(reasons[:4]) + (" (+%d more)" % (len(reasons) - 4) if len(reasons) > 4 else "")
         named = bool(_DIAG_NAME.search(name))   # a script named ...Diag must be read-only; others may change things
         c("FAIL" if named else "INFO", "read-only", ("a diag must be read-only: " if named else "changes the PC: ") + why)
+    c("INFO", "checked with", how)
 
     lines = text.split("\n")
     first = lines[1] if lines[0].startswith("#!") and len(lines) > 1 else lines[0]

@@ -256,8 +256,7 @@ class QuestionCommands:
         value = row.get("mdm_command_output") if row.get("mdm_command_output") not in (None, "") else value
         rc = 0 if status == "200" else 1
         if opts.get("--json"):
-            import json
-            self.out(json.dumps({"host": h["name"], "path": path, "status": status, "value": value, "enrollment": row.get("enrollment_status")}))
+            self.out_json({"host": h["name"], "path": path, "status": status, "value": value, "enrollment": row.get("enrollment_status")})
             return rc
         if not status:   # no SyncML status to go by: say so, never a quiet "(no value)"
             raw = (row.get("raw_mdm_command_output") or "").strip()

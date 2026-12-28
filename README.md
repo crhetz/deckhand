@@ -5,7 +5,7 @@
 - a full-screen host browser in your terminal (`deckhand tui`)
 - a device experience (DEX) dashboard in your browser, built from live Fleet data (`deckhand dex`)
 - a small support desk window with a curated list of checks and fixes (`deckhand serve`)
-- running scripts and installing packages on a PC, always after a `[y/N]` card (`run --yes` skips the `[y/N]` only for read-only scripts)
+- running scripts and installing packages on a PC, always after a card, and a `[y/N]` for anything that may change the PC (read-only scripts run without the question)
 - shipping changes to a `fleetctl gitops` repo as draft PRs
 
 ## Commands
@@ -22,19 +22,21 @@
 | `deckhand tui` | Full-screen host browser (see below) |
 | `deckhand dex` | DEX dashboard in your browser (see below) |
 | `deckhand serve` | Support desk window: look up a user or PC, see it at a glance, run curated checks and fixes (see below) |
+| `deckhand serve --check --live` | Check the support file, and look up every name in it in Fleet (reads only) |
 | `deckhand open <host>` | Open the host's Fleet page |
 | `deckhand refetch <host>` | Ask the host to report in now |
 | `deckhand move <host>... --fleet <name>` | Move hosts to another fleet, or unassigned (asks first); `--label`, `--hosts-file` |
 | `deckhand run <host> [script]` | Run a script (diag folder, fleet library or a file) on a host and print its output; no name = pick from a list; `--list` shows them. A part of a name picks the main (Get-...Diag) script, the only read-only one, or your last pick; add a word (`setuprecorderstop`) for another |
 | `deckhand run A,B [script]` | The same on several hosts (also `A B C script`, `--label`, `--hosts-file`): one y/N, up to 8 at a time, a log per host and a summary |
-| `deckhand run <host> <script> --yes` | Same, without the `[y/N]`, only for a script that passes the read-only check (card and log still show it) |
+| `deckhand run <host> <script> --yes` | Same, but stop instead of asking when the script does not pass the read-only check |
 | `deckhand run <host> <script> --wait-busy 30m` | If another script is still running there, ask again each minute for up to that long |
 | `deckhand install <host> <package>` | Install a package Fleet offers the host; `A,B`, `--label` or `--hosts-file` queue it on several (one y/N) |
 | `deckhand diag <host> <name>` | Another name for `run` |
 | `deckhand cancel <host>` | Show what Fleet has queued for a PC and cancel it (asks first); `--scripts-only`, `--list`; several hosts with `A,B`, `--label`, `--hosts-file` |
-| `deckhand lint <script>` | Check a script before it runs: Fleet's 10,000-character limit, the read-only check `--yes` uses, the diag format; `--split` cuts a big diag into parts that fit |
+| `deckhand lint <script>` | Check a script before it runs: Fleet's 10,000-character limit, the read-only check `run` uses, the diag format; `--split` cuts a big diag into parts that fit |
 | `deckhand fx <fleetctl command>` | Run fleetctl with your deckhand login (matching version); asks y/N before changes; gitops/apply only with `--dry-run` |
 | `deckhand logs [host]` | What deckhand saved: runs (with their RESULT line), installs, moves; `--last` prints the newest |
+| `deckhand logs --changes [host]` | The audit log: every change to a PC, who made it, from where, and the result |
 | `deckhand scripts`, `deckhand labels` | List scripts and labels |
 | `deckhand ship`, `push`, `preflight`, `check`, `sync`, `tidy`, `upload` | Work with your gitops repo |
 | `deckhand drift`, `export` | What Fleet has that the repo doesn't (and back); turn a UI-made label, report, policy or script into a staging folder |
@@ -47,7 +49,8 @@
 
 - Anything that changes a PC (run, install, cancel, move) first shows a card (the hosts, what will happen, what it runs as) and asks one `[y/N]`. Only `y` or `yes` goes ahead; Enter is no. The card shows even with `-q`. With no terminal to ask in, it refuses.
 - `--dry-run` shows that card and stops: it asks nothing and sends nothing, so it also works from a script.
-- `run --yes` is the only way past the question, and only for a script that passes the read-only check (`deckhand lint` shows that check and every reason). The card still shows, a "Confirmation skipped" line replaces the question, and the log says so. There is no `--yes` on install, cancel or move.
+- A script that passes the read-only check (`deckhand lint` shows that check and every reason) runs right after the card, without the `[y/N]` and without a terminal. The card's Kind line says which it is and the run's log and the audit log say whether it asked. Every other script asks, and no option skips that: `run --yes` only insists, so it stops when the script is not read-only. Install, cancel and move always ask and have no `--yes`.
+- Every change is also one line per PC in the audit log, `changes-YYYYMM.jsonl` in the log folder: when, who, PC, action, target, result, and whether it asked (`deckhand logs --changes`).
 - One command reaches at most 50 hosts. For more, use Fleet's own batch tools.
 - Every run, install and move is saved to the log folder (`deckhand logs`).
 - The token comes from `FLEET_API_TOKEN` or the keychain (`deckhand login`). deckhand never prints it or writes it to a file.
@@ -57,7 +60,7 @@ Nothing organization-specific is built in. You point it at your Fleet and your f
 
 ## Repo layout
 
-- `src/deckhand/`: the tool. `cli.py` reads the command line; the commands live in `commands/` (`registry.py` lists every command and option once: parsing, help and completions come from it; `hosts.py` and `lookups.py` look-ups, `questions.py` ask/software/csp, `run.py` run/diag (`runscripts.py` picks the script, `runguard.py` the --yes check), `cancel.py` cancel, `actions.py` refetch/install/move, `targets.py` which hosts a command works on, `lintcmd.py` lint, `logs.py` logs, `fx.py` fx (fleetctl; its short-lived token file is `gitops/ctlconfig.py`), `repo.py` and `fleetrepo.py` the gitops repo, `admin.py` login/doctor/tui/help). Every Fleet API path is in `endpoints.py`; `gitops/` is the ship/push/preflight package. `setup.py` is the step-by-step login, `lint.py` the script checks behind `deckhand lint`, `api.py` talks to Fleet (paged lists, one said-out-loud retry on 429), `support.py` and `supportjobs.py` the support desk, `ui.py` draws the terminal output.
+- `src/deckhand/`: the tool. `cli.py` reads the command line; the commands live in `commands/` (`registry.py` lists every command and option once: parsing, help and completions come from it; `hosts.py` and `lookups.py` look-ups, `questions.py` ask/software/csp, `run.py` run/diag (`runscripts.py` picks the script, `runguard.py` the read-only check), `cancel.py` cancel, `actions.py` refetch/install/move, `targets.py` which hosts a command works on, `lintcmd.py` lint, `logs.py` logs, `changes.py` the one place that shows a card and asks, `fx.py` fx (fleetctl; its short-lived token file is `gitops/ctlconfig.py`), `repo.py` and `fleetrepo.py` the gitops repo, `admin.py` login/doctor/tui/help). Every Fleet API path is in `endpoints.py`; `gitops/` is the ship/push/preflight package. `setup.py` is the step-by-step login, `lint.py` the script checks behind `deckhand lint`, `readonly.py` the read-only check (`psparse.py` reads PowerShell with its own parser, `allowlist.py` compares with `data/readonly-allow.json`), `change.py` the audit log, `deskcheck.py` `serve --check --live`, `api.py` talks to Fleet (paged lists, one said-out-loud retry on 429), `support.py` (the curated list), `glance.py` (what needs a look), `words.py` (its sentences), `desklook.py` (the pages: classic and a team's own), `activity.py` (Fleet activities in words), `supportjobs.py` (runs), `serve.py` (the local server) and `deskroutes.py` (its API) the support desk, with its page in `data/classic/`, `ui.py` draws the terminal output.
 - `tests/`: unit and end-to-end tests against a fake Fleet (see Development).
 - `install/`: the one-line setups `get.sh` (macOS) and `get.ps1` (Windows), and the installers they run, `install.sh` and `Install-Deckhand.ps1`. Run from a clone, the installers install that folder editable, so `git pull` updates the tool.
 - Runtime files stay out of git: logs, caches and the fleetctl download live under the deckhand folder (`DECKHAND_ROOT`, default `~/deckhand`), settings in `~/.config/deckhand`.
@@ -141,6 +144,7 @@ The token goes into Keychain on a Mac or Credential Manager on Windows. It's nev
 | `tools_dir`, `diag_dir`, `log_dir`, `cache_dir` | under `~/deckhand` | Working folders |
 | `logo` | none | Path to an image for the `deckhand dex` page header |
 | `support_file` | `~/deckhand/support.yml` | The curated list `deckhand serve` shows |
+| `serve_look` | `classic` | The page `deckhand serve` opens: `classic`, or the name of your team's own page |
 | `questions_file` | `~/deckhand/questions.yml` | Your team's saved questions for `deckhand ask`, added to the built-in ones |
 | `team_name`, `team_color` | none | A team edition: `deckhand version`, help, doctor and the TUI say "<name> edition", in that color (`#RRGGBB`) |
 | `branch_prefix` | `deckhand/` | Branches made by `ship` and `push` |
@@ -191,15 +195,17 @@ It reads the fleet's `DEX - Windows device experience` report, its app-crash rep
 
 ```text
 deckhand serve --example > ~/deckhand/support.yml   # start from the example
-deckhand serve --check                               # what each tier sees
+deckhand serve --check                               # what each tier sees, and warnings
 deckhand serve                                       # open the window
 ```
 
 Opens a small app window (Edge `--app`) for the support desk. It starts as just the search line and grows or shrinks to fit what it shows. Search a user, PC name or serial, and the PC comes up at a glance: one row of indicators (hover for details, click to drill in), the issues with their fixes on the same line, and a Run menu of curated checks.
 
-Only what is in `support_file` shows up; every other script stays hidden. Each item has a `who` (help-desk, it-support or engineer), and your tier comes from your own Fleet role (observer, observer+, technician or higher). Fleet still checks every call against your token, so the list is a filter, not a lock. Anything that changes a PC asks first, and scripts on the `never` list are refused even if added.
+Your team can have its own page on the same list, rules and log: put `page: ./folder` in the support file. The folder, next to that file, has a `page.json` with `name` (what `--look` calls it), `index`, `files` (everything the page may load; nothing else is served), and optionally `window` (first size) and `routes` (a Python file with more API routes, in the form of `deskroutes.py`). Such a page can't use inline scripts or styles. `deckhand serve --look <name>` opens it, and `serve_look` makes it the default.
 
-The server listens on 127.0.0.1 only, and every call needs the one-time key from the link the window opened with. Closing the window stops it after about a minute and a half (`--keep` to stay up; Ctrl+C always works). Runs are logged to `log_dir/support-YYYYMM.log`.
+Only what is in `support_file` shows up; every other script stays hidden. Each item has a `who` (help-desk, it-support or engineer), and your tier comes from your own Fleet role (observer, observer+, technician or higher). Fleet still checks every call against your token, so the list is a filter, not a lock. Anything that changes a PC asks first: software always, a script when it has `asks_first` or does not pass the read-only check (`deckhand lint` shows why). `serve --check` lists the scripts that will ask although they have no `asks_first`; `serve --check --live` also looks up every script, report and package name in Fleet. Your role is read again every few minutes. One script or software run goes at a time per PC. Scripts on the `never` list are refused even if added.
+
+The server listens on 127.0.0.1 only, and every call needs a key. The link holds a ticket for it that works once, for a minute (ten minutes when you open the link yourself), so a copied link or command line is no use later. Recent PCs are remembered only until the window closes. Closing the window stops it after about a minute and a half, or when the last run is done if that is later (`--keep` to stay up). Ctrl+C stops it too, and asks first while a run is going. Keep the terminal open and the computer on until then: closing the terminal or shutting down still cuts a run short. Every run goes to the audit log, `log_dir/changes-YYYYMM.jsonl`, in the same format as the command line's changes (`deckhand logs --changes`), one line at the start and one at the end.
 
 ## Shipping to your gitops repo
 

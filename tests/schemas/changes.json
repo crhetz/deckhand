@@ -1,0 +1,20 @@
+{
+  "$comment": "deckhand --json data for kind changes (envelope: {deckhand: 1, kind, data})",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "when",
+      "who",
+      "via",
+      "action",
+      "target",
+      "host",
+      "host_id",
+      "result",
+      "log",
+      "deckhand"
+    ],
+    "properties": {}
+  }
+}

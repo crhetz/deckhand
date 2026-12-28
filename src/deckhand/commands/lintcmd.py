@@ -2,7 +2,6 @@
 --split and --strip write new files next to the script (never over an existing file)."""
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 
@@ -28,7 +27,7 @@ class LintCommands:
         for f in files:
             results.append(lint.lint(f.read_text(encoding="utf-8-sig", errors="replace"), f.name))
         if opts.get("--json"):
-            self.out(json.dumps([r.as_dict() for r in results] if len(results) > 1 else results[0].as_dict()))
+            self.out_json([r.as_dict() for r in results])
             return 0 if all(r.ok for r in results) else 1
         for f, r in zip(files, results):
             self._lint_print(f, r)

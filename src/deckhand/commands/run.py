@@ -1,5 +1,5 @@
-"""deckhand run (also: diag): one script on one host or many, always after a card and one [y/N]
-(--yes skips only the y/N, and only for a script that passes the read-only check)."""
+"""deckhand run (also: diag): one script on one host or many, always after a card. A script that
+passes the read-only check runs without a question; every other one asks [y/N] (runguard.py)."""
 from __future__ import annotations
 
 import os
@@ -16,8 +16,9 @@ from .. import endpoints as E
 from ..api import Fleet, FleetError, error_reason
 from ..ui import duration
 from .hosts import _duration
-from .runguard import RunGuard
+from .runguard import RunGuard, kind_text
 from .runscripts import ScriptChooser
+from ..change import Change
 from .targets import MAX_HOSTS, Targets, names as _names, split_names  # noqa: F401 - MAX_HOSTS kept for callers
 
 PARALLEL = 8        # runs at a time on several hosts (--parallel)
@@ -25,7 +26,8 @@ BUSY_RETRY_S = 60   # --wait-busy: one try a minute
 MAX_WAIT_BUSY = 2 * 3600
 MAX_PARALLEL = 20
 SHOW_HOSTS = 15     # hosts listed on the confirmation card
-SKIPPED_NOTE = "confirmation skipped (--yes): the script passed the read-only check"
+NOT_ASKED = "not asked: the script passed the read-only check"
+ASKED = "asked first: yes"
 
 
 class RunCommands(RunGuard, ScriptChooser, Targets):
@@ -34,7 +36,7 @@ class RunCommands(RunGuard, ScriptChooser, Targets):
         """deckhand run <host> [name|file]: one command for every script. A real file path runs that file;
         anything else is a name matched (scriptmatch: exact, main script, read-only, last pick) against the diag folder and the host's fleet
         library. No name, or several matches: pick from a list. --saved keeps to the fleet library.
-        Several hosts (A,B or A B C <script>, --label, --hosts-file): one card, one y/N, run in parallel."""
+        Several hosts (A,B or A B C <script>, --label, --hosts-file): one card, one y/N (none when read-only), run in parallel."""
         opts, pos = self.parse(args)
         saved, log, list_ = opts.get("--saved", ""), not opts.get("--no-log"), opts.get("--list")
         yes = bool(opts.get("--yes"))
@@ -99,49 +101,46 @@ class RunCommands(RunGuard, ScriptChooser, Targets):
 
     def run_on_host(self, h, file, saved, log, desc="", yes=False):
         """Runs a file or a saved script (by its exact library name) on host h, after the card and [y/N]
-        (with yes: after the card, once the script passed the read-only check)."""
+        (no [y/N] when it passed the read-only check; yes = refuse one that did not)."""
         u = self.ui
         if file:
             text, kind = self.script_text(file, [h])
             label = os.path.basename(file)
         else:
             text, label, kind = "", saved, "saved script in %s" % h["team"]
-        pinned = self.must_be_read_only(label, text, saved, [h]) if yes else {}
+        why, pinned = self.check_read_only(label, text, saved, [h], yes)
 
-        u_quiet, u.quiet = u.quiet, False  # the confirmation card always shows, even with -q: it is the safety check
-        u._e("")
-        u.header("Run %s on %s" % (label, h["name"]))
-        u.kv("Host", self.host_card_line())
-        u.kv("Script", "%s  %s%s%s" % (self._shown(file) or saved, u.D, kind, u.R))
+        ch = Change("run", label, "Run %s on %s" % (label, h["name"]), [h], "Run it on %s now?" % h["name"], yes=not why,
+                    undo="only by hand: deckhand can't undo what a script did", check="the output below; later: deckhand logs %s" % h["name"])
+        ch.kv("Host", self.host_card_line())
+        ch.kv("Script", "%s  %s%s%s" % (self._shown(file) or saved, u.D, kind, u.R))
         if desc:
-            u.kv("Does", desc)
-        u.kv("Runs as", "SYSTEM" if h["platform"] == "windows" else "root")
+            ch.kv("Does", desc)
+        ch.kv("Kind", kind_text(why))
+        ch.kv("Runs as", "SYSTEM" if h["platform"] == "windows" else "root")
         if h["status"] != "online":
-            u.warn("%s is %s. Fleet may refuse, or the run may time out." % (h["name"], h["status"]))
-        u.err.write("\n")
-        if self.dry_stop():
-            u.quiet = u_quiet
-            return 0
-        ok = self.go_ahead("Run it on %s now?" % h["name"], yes)
-        u.quiet = u_quiet
-        if not ok:
-            u.info("Stopped. Nothing ran.")
-            return 0
+            ch.warn("%s is %s. Fleet may refuse, or the run may time out." % (h["name"], h["status"]))
 
-        t0 = time.time()
-        try:
-            r = self._post_when_free(h, text, saved, pinned)
-        except FleetError as e:
-            if busy(e.status, e.reason):
-                u.hint("Wait for it: add --wait-busy 30m (deckhand retries each minute).")
-            if saved and e.status == 404:
-                self.ui.die("Running %s: not found (404)." % saved,
-                            "No script named '%s' in %s. List them: deckhand scripts --fleet \"%s\"" % (saved, h["team"], h["team"]))
-            self.fail(e)
-        except KeyboardInterrupt:
-            u.warn("Cancelled. The script may still run. Check the host's Activity in Fleet: %s" % self.cfg.host_url(h["id"]))
-            return 130
-        return self.show_result(h, label, r, int(time.time() - t0), log, note=SKIPPED_NOTE if yes else "")[0]
+        def act():
+            t0 = time.time()
+            try:
+                r = self._post_when_free(h, text, saved, pinned)
+            except FleetError as e:
+                ch.done(h, "Fleet refused: %s" % (e.reason or e.status))
+                if busy(e.status, e.reason):
+                    u.hint("Wait for it: add --wait-busy 30m (deckhand retries each minute).")
+                if saved and e.status == 404:
+                    self.ui.die("Running %s: not found (404)." % saved,
+                                "No script named '%s' in %s. List them: deckhand scripts --fleet \"%s\"" % (saved, h["team"], h["team"]))
+                self.fail(e)
+            except KeyboardInterrupt:
+                ch.done(h, "sent, then cancelled (Ctrl+C); it may still run")
+                u.warn("Cancelled. The script may still run. Check the host's Activity in Fleet: %s" % self.cfg.host_url(h["id"]))
+                return 130
+            rc, result, logf = self.show_result(h, label, r, int(time.time() - t0), log, note=ASKED if why else NOT_ASKED)
+            ch.done(h, result, logf)
+            return rc
+        return self.apply_change(ch, act)
 
     def _post_when_free(self, h, text, saved, pinned=None):
         """POST the run; with --wait-busy, a busy host is asked again each minute until the time is up."""
@@ -159,7 +158,7 @@ class RunCommands(RunGuard, ScriptChooser, Targets):
                 u.spin("Waiting for %s" % h["name"], time.sleep, BUSY_RETRY_S)
 
     def run_on_hosts(self, hosts, file, saved, log, desc="", skipped=(), par=PARALLEL, yes=False):
-        """Runs one script on several hosts: one card listing them all, one [y/N], then up to par runs
+        """Runs one script on several hosts: one card listing them all, one [y/N] (none when read-only), then up to par runs
         at a time. Each host's output is printed (and logged) as it finishes, then a summary.
         Exit 0 = every host exited 0; 4 = the only problem was hosts that didn't answer in time; else 1."""
         u, n = self.ui, len(hosts)
@@ -169,38 +168,32 @@ class RunCommands(RunGuard, ScriptChooser, Targets):
         else:
             fleets = sorted({h["team"] for h in hosts})
             text, label, kind = "", saved, "saved script in %s" % ", ".join(fleets)
-        pinned = self.must_be_read_only(label, text, saved, hosts) if yes else {}
+        why, pinned = self.check_read_only(label, text, saved, hosts, yes)
 
-        u_quiet, u.quiet = u.quiet, False
-        u._e("")
-        u.header("Run %s on %d hosts" % (label, n))
-        u.kv("Script", "%s  %s%s%s" % (self._shown(file) or saved, u.D, kind, u.R))
+        ch = Change("run", label, "Run %s on %d hosts" % (label, n), hosts, "Run it on these %d hosts now?" % n, yes=not why,
+                    undo="only by hand: deckhand can't undo what a script did", check="the summary below; later: deckhand logs <host>")
+        ch.kv("Script", "%s  %s%s%s" % (self._shown(file) or saved, u.D, kind, u.R))
         if desc:
-            u.kv("Does", desc)
-        u.kv("Runs as", "SYSTEM" if hosts[0]["platform"] == "windows" else "root")
-        u.kv("Hosts", "%d, %d at a time" % (n, min(par, n)))
+            ch.kv("Does", desc)
+        ch.kv("Kind", kind_text(why))
+        ch.kv("Runs as", "SYSTEM" if hosts[0]["platform"] == "windows" else "root")
+        ch.kv("Hosts", "%d, %d at a time" % (n, min(par, n)))
         for h in hosts[:SHOW_HOSTS]:
             stat = "%s%s online%s" % (u.GRN, u.S["dot"], u.R) if h["status"] == "online" else "%s%s %s%s" % (u.YEL, u.S["skip"], h["status"], u.R)
-            u.kv("", "%s%-20s%s %s  %sfleet %s%s" % (u.B, h["name"], u.R, stat, u.D, h["team"], u.R))
+            ch.kv("", "%s%-20s%s %s  %sfleet %s%s" % (u.B, h["name"], u.R, stat, u.D, h["team"], u.R))
         if n > SHOW_HOSTS:
-            u.kv("", "%s... and %d more%s" % (u.D, n - SHOW_HOSTS, u.R))
+            ch.kv("", "%s... and %d more%s" % (u.D, n - SHOW_HOSTS, u.R))
         off = [h for h in hosts if h["status"] != "online"]
         if off:
-            u.warn("%d of %d %s not online (%s). Fleet may refuse, or %s may time out." % (
+            ch.warn("%d of %d %s not online (%s). Fleet may refuse, or %s may time out." % (
                 len(off), n, "is" if len(off) == 1 else "are", _names(off), "its run" if len(off) == 1 else "their runs"))
-            u.hint("--online-only leaves them out.")
+            ch.hint("--online-only leaves them out.")
         if skipped:
-            u.info("Left out (not online): %s" % _names(skipped))
-        u.err.write("\n")
-        if self.dry_stop():
-            u.quiet = u_quiet
-            return 0
-        ok = self.go_ahead("Run it on these %d hosts now?" % n, yes)
-        u.quiet = u_quiet
-        if not ok:
-            u.info("Stopped. Nothing ran.")
-            return 0
+            ch.info("Left out (not online): %s" % _names(skipped))
+        return self.apply_change(ch, lambda: self._run_many(ch, hosts, text, saved, label, log, par, why, pinned))
 
+    def _run_many(self, ch, hosts, text, saved, label, log, par, why, pinned):
+        u, n = self.ui, len(hosts)
         worker = Fleet(self.cfg, None, token=self.fleet.token())   # no spinner per thread; the main thread shows one
         todo, done_q, lock, started = queue.Queue(), queue.Queue(), threading.Lock(), set()
         for h in hosts:
@@ -232,7 +225,7 @@ class RunCommands(RunGuard, ScriptChooser, Targets):
                     label, n, u.D, len(rows), u.R), _next, done_q)
                 finished.add(h["id"])
                 if 200 <= st < 300:
-                    rc, result, logf = self.show_result(h, label, body, secs, log, title=h["name"], note=SKIPPED_NOTE if yes else "")
+                    rc, result, logf = self.show_result(h, label, body, secs, log, title=h["name"], note=ASKED if why else NOT_ASKED)
                 else:
                     e = worker.explain("Running the script on %s" % h["name"], st, body,
                                        "No script named '%s' in %s." % (saved, h["team"]) if saved else None)
@@ -240,6 +233,7 @@ class RunCommands(RunGuard, ScriptChooser, Targets):
                     u.error(str(e), *e.hints)
                     rc, result, logf = 1, "Fleet refused: %s" % (e.reason or ("HTTP %03d" % st if st else "no answer")), None
                 rows.append((h, rc, result, secs, logf))
+                ch.done(h, result, logf)
         except KeyboardInterrupt:
             while True:
                 try:
@@ -254,6 +248,10 @@ class RunCommands(RunGuard, ScriptChooser, Targets):
                 u.hint("Sent, still running (check each host's Activity in Fleet): %s" % _names(running, 20))
             if unsent:
                 u.hint("Not sent: %s" % _names(unsent, 20))
+            for h in running:
+                ch.done(h, "sent, then cancelled (Ctrl+C); it may still run")
+            for h in unsent:
+                ch.done(h, "not sent (Ctrl+C)")
             if rows:
                 self.summary(rows, n)
             return 130
@@ -366,7 +364,7 @@ def busy(status, reason):
 
 
 def _run_body(h, text, saved, pinned=None):
-    """With --yes, a library script goes as the text that passed the read-only check (pinned, per
+    """A read-only library script goes as the text that passed the check (pinned, per
     fleet id), not by name, so Fleet can't run a copy edited after the check."""
     if saved and pinned and h["team_id"] in pinned:
         return {"host_id": h["id"], "script_contents": pinned[h["team_id"]]}

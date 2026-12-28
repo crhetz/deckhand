@@ -1,0 +1,35 @@
+{
+  "$comment": "deckhand --json data for kind activity (envelope: {deckhand: 1, kind, data})",
+  "type": "object",
+  "required": [
+    "past",
+    "upcoming",
+    "mdm_commands"
+  ],
+  "properties": {
+    "past": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [],
+        "properties": {}
+      }
+    },
+    "upcoming": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [],
+        "properties": {}
+      }
+    },
+    "mdm_commands": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [],
+        "properties": {}
+      }
+    }
+  }
+}

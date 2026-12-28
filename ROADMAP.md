@@ -7,6 +7,11 @@ change what an existing command does or accepts, so they wait for 3.0.
 The order: 2.7 is quality-of-life work that breaks nothing and makes 3.0 easier. 3.0 holds the
 breaking changes. 3.x adds bigger features on top of the 3.0 base.
 
+Update 2026-12-28: the numbers in this file are item numbers, not releases. Release 3.2.0 has items 3.0.2 (one
+safety path, audit log), 3.0.3 (allow-list), 3.0.4 (`--json` shape) and the `--live` part of 3.12. Still open
+from that group: 3.0.1, Fleet 5 only. It adds nothing a user sees and removes support for Fleet 4 servers, so
+it waits for 4.0.
+
 Rules that hold for every item: the card and `[y/N]` before anything that changes a PC, no silent
 fallbacks, every Fleet path in `endpoints.py` checked against the Fleet source tag of the server,
 no client or personal names, Python 3.9 + PyYAML (Textual only for the TUI), tests for every change.
@@ -87,7 +92,7 @@ no client or personal names, Python 3.9 + PyYAML (Textual only for the TUI), tes
 - **Done when:** no code or test mentions `team_id`/`teams`/`queries` as an answer key; the 2.x tests
   that only covered Fleet 4 are gone; every command still runs against a Fleet 5 FakeFleet.
 
-### 3.0.2 One safety path for every change, with one audit log (L, **breaking**: log format)
+### 3.0.2 One safety path for every change, with one audit log [done in 3.2.0] (L, **breaking**: log format)
 - **Why:** `run`, `install`, `cancel`, `move` and `ship` each build their own card, y/N and log.
   Each copy has to keep the rule; a fifth command means a fifth copy.
 - **What:**
@@ -100,7 +105,7 @@ no client or personal names, Python 3.9 + PyYAML (Textual only for the TUI), tes
 - **Done when:** the card and the `[y/N]` are drawn in one place only (a test greps for that),
   and `deckhand logs --changes <host>` answers "what did I change on this PC?"
 
-### 3.0.3 Read-only check: allow-list, parsed (L, **breaking**: some scripts that pass today won't)
+### 3.0.3 Read-only check: allow-list, parsed [done in 3.2.0] (L, **breaking**: some scripts that pass today won't)
 - **Why:** 2.6.0 closed 22 holes, but a block-list always has more. The safe direction is to list
   what is allowed.
 - **What:**
@@ -117,7 +122,7 @@ no client or personal names, Python 3.9 + PyYAML (Textual only for the TUI), tes
 - **Done when:** every 2.6.0 bypass test still fails the check, every read-only script in the diag folder
   still passes (or gets a named, fixable reason), and the safe list is one data file with its own tests.
 
-### 3.0.4 A stable `--json` format (M, **breaking**: some JSON changes shape)
+### 3.0.4 A stable `--json` format [done in 3.2.0] (M, **breaking**: some JSON changes shape)
 - **Why:** the TUI, the support desk and future tools read `--json`; today some commands pass Fleet's
   raw answer through and others shape their own.
 - **What:** every `--json` answer is `{"deckhand": 1, "kind": "...", "data": ...}` with a documented
@@ -183,16 +188,23 @@ no client or personal names, Python 3.9 + PyYAML (Textual only for the TUI), tes
 
 ---
 
+### 3.12 `serve --check --live`, and the team's support file in the gitops repo (S, a team decision)
+- **Why:** support file items point at names. A renamed script, report or package breaks a button, and
+  `serve --check` only reads the file and the repo clone. Each person's own copy of the file drifts.
+- **What:** `--live` looks up every name in Fleet (done in 3.2.0); still open: the team's support file moves
+  to the gitops repo, with that check in its CI.
+- **Done when:** a rename in Fleet fails the check before anyone presses the button.
+
 ## Not planned (on purpose)
 - `wipe`, user management, enroll secrets, `fleetctl debug` server profiling: rare, high-stakes or
   server-admin work, better done directly in Fleet or fleetctl.
-- A `--yes` for anything but read-only scripts.
+- An option that skips the `[y/N]` for anything that may change a PC.
 - A heavier look (brand pill, boxes, chips): the plain v1 look stays.
 
 ## Tabled (2026-12-19)
 - **Support desk with restricted API-only users** (Fleet Premium `api_endpoints`): one restricted API-only
-  user per support person, allowed only the calls the desk makes. Needs the desk to run scripts with
-  `POST /scripts/run` + `GET /scripts/results/:execution_id` (restricted users get 403 on
+  user per support person, allowed only the calls the desk makes. The desk runs scripts with
+  `POST /scripts/run` + `GET /scripts/results/:execution_id` since 3.2.0 (restricted users get 403 on
   `/scripts/run/sync`, which is not in Fleet's endpoint catalog). Fleet limits endpoints, not scripts.
 - **Central support desk**: `serve` on a server with one restricted service account, staff signed in
   through the company's identity provider, no Fleet token on support PCs, so the curated list is a real limit.

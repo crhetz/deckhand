@@ -1,5 +1,5 @@
-"""deckhand run --yes: skips only the [y/N], only for a script that passes the read-only check,
-always says so on screen and in the log; every other command that changes a PC still asks."""
+"""deckhand run asks [y/N] unless the script passes the read-only check, and says which on the card and
+in the log. --yes never skips a question, it only insists on read-only. Other commands always ask."""
 import unittest
 
 import test_commands as base
@@ -32,23 +32,23 @@ class RunYesTests(unittest.TestCase):
     def runs(self):
         return [b["host_id"] for p, b in self.posts() if p.endswith("/run/sync")]
 
-    def test_read_only_file_runs_without_a_terminal_and_says_so(self):
+    def test_read_only_file_runs_without_a_question_or_a_terminal(self):
         f = self.script("Get-DiskDiag.ps1", READ_ONLY)
         rc, _, err = self.deckhand("run", "PC-0001", f, "--yes")   # answers=None: no terminal
         self.assertEqual(rc, 0, err)
         self.assertIn("Run Get-DiskDiag.ps1 on PC-0001", err)       # the card still shows
-        self.assertIn("Confirmation skipped (--yes)", err)
+        self.assertIn("Read-only: running without a question", err)
         self.assertNotIn("[y/N]", err)
         self.assertEqual(self.runs(), [7])
         log = next(self.logs.glob("run-PC-0001-*.txt")).read_text()
-        self.assertIn("confirmation skipped (--yes)", log)
+        self.assertIn("not asked: the script passed", log)
 
     def test_quiet_still_shows_the_card_and_the_skip(self):
         f = self.script("Get-DiskDiag.ps1", READ_ONLY)
-        rc, _, err = self.deckhand("-q", "run", "PC-0001", f, "-y")
+        rc, _, err = self.deckhand("-q", "run", "PC-0001", f)
         self.assertEqual(rc, 0, err)
         self.assertIn("Run Get-DiskDiag.ps1 on PC-0001", err)
-        self.assertIn("Confirmation skipped", err)
+        self.assertIn("Read-only: running", err)
 
     def test_a_script_that_changes_the_pc_is_refused_with_reasons(self):
         f = self.script("Fix-Thing.ps1", CHANGES)
@@ -66,24 +66,64 @@ class RunYesTests(unittest.TestCase):
         self.assertIn("no comment in it says read-only", err)
         self.assertEqual(self.runs(), [])
 
-    def test_without_yes_it_still_asks(self):
+    def test_read_only_needs_no_yes_and_no_terminal(self):
         f = self.script("Get-DiskDiag.ps1", READ_ONLY)
-        rc, _, err = self.deckhand("run", "PC-0001", f, answers=[""])
-        self.assertEqual(rc, 0)
-        self.assertIn("[y/N]", err)
-        self.assertIn("Stopped. Nothing ran.", err)
-        self.assertNotIn("Confirmation skipped", err)
+        for host, ids in (("PC-0001", [7]), ("PC-0001,PC-0003", [7, 9])):
+            self.fake.requests.clear()
+            rc, _, err = self.deckhand("run", host, f)
+            self.assertEqual(rc, 0, err)
+            self.assertIn("read-only, runs without a question", err)
+            self.assertNotIn("[y/N]", err)
+            self.assertEqual(sorted(self.runs()), ids)
+
+    def test_a_change_asks_and_says_why(self):
+        f = self.script("Fix-Thing.ps1", CHANGES)
+        for host, ids in (("PC-0001", [7]), ("PC-0001,PC-0003", [7, 9])):
+            self.fake.requests.clear()
+            rc, _, err = self.deckhand("run", host, f, answers=[""])
+            self.assertIn("may change the PC: line 3: Remove-Item", err)
+            self.assertIn("[y/N]", err)
+            self.assertIn("Stopped. Nothing ran.", err)
+            self.assertEqual(self.runs(), [])
+            rc, _, err = self.deckhand("run", host, f, answers=["y"])
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(sorted(self.runs()), ids)
+        self.assertIn("asked first: yes", next(self.logs.glob("run-PC-0003-*.txt")).read_text())
+
+    def test_a_change_without_a_terminal_is_refused(self):
+        f = self.script("Fix-Thing.ps1", CHANGES)
+        rc, _, err = self.deckhand("run", "PC-0001", f)
+        self.assertEqual(rc, 1)
+        self.assertIn("no terminal", err)
         self.assertEqual(self.runs(), [])
+
+    def test_dry_run_of_a_read_only_script_sends_nothing(self):
+        f = self.script("Get-DiskDiag.ps1", READ_ONLY)
+        rc, _, err = self.deckhand("run", "PC-0001", f, "--dry-run")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.runs(), [])
+
+    def test_library_script_that_cannot_be_checked_asks(self):
+        self.fake.routes[SCRIPTS3] = (200, {"scripts": [{"id": 11, "name": "Get-DiskDiag.ps1"}]})
+        big = READ_ONLY + ("# padding\n" * 1100)
+        for answer, why in (((403, {"message": "no"}), "could not be read"), ((200, {"not": "text"}), "could not be checked"), ((200, big), "10,000")):
+            self.fake.routes[("GET", "/api/v1/fleet/scripts/11?alt=media")] = answer
+            self.fake.requests.clear()
+            rc, _, err = self.deckhand("run", "PC-0001", "--saved", "Get-DiskDiag.ps1", "--no-log", answers=[""])
+            self.assertIn(why, err)
+            self.assertIn("[y/N]", err)
+            self.assertEqual(self.runs(), [])
+            self.assertEqual(self.deckhand("run", "PC-0001", "--saved", "Get-DiskDiag.ps1", "--yes")[0], 2)
 
     def test_several_hosts_each_log_records_the_skip(self):
         f = self.script("Get-DiskDiag.ps1", READ_ONLY)
-        rc, _, err = self.deckhand("run", "PC-0001,PC-0003", f, "--yes")
+        rc, _, err = self.deckhand("run", "PC-0001,PC-0003", f)
         self.assertEqual(rc, 0, err)
         self.assertIn("Run Get-DiskDiag.ps1 on 2 hosts", err)
-        self.assertEqual(err.count("Confirmation skipped"), 1)
+        self.assertEqual(err.count("Read-only: running"), 1)
         self.assertEqual(sorted(self.runs()), [7, 9])
         for name in ("PC-0001", "PC-0003"):
-            self.assertIn("confirmation skipped (--yes)", next(self.logs.glob("run-%s-*.txt" % name)).read_text())
+            self.assertIn("not asked: the script passed", next(self.logs.glob("run-%s-*.txt" % name)).read_text())
 
     def test_library_script_is_downloaded_and_checked(self):
         self.fake.routes[SCRIPTS3] = (200, {"scripts": [{"id": 11, "name": "Get-DiskDiag.ps1"}, {"id": 12, "name": "fix.ps1"}]})
@@ -91,7 +131,7 @@ class RunYesTests(unittest.TestCase):
         self.fake.routes[("GET", "/api/v1/fleet/scripts/12?alt=media")] = (200, CHANGES)
         rc, _, err = self.deckhand("run", "PC-0001", "--saved", "Get-DiskDiag.ps1", "--yes", "--no-log")
         self.assertEqual(rc, 0, err)
-        # --yes sends the text that passed the check, not the name: an edit in Fleet after the check can't run unchecked
+        # a read-only library script is sent as that passed the check, not by name: an edit in Fleet after the check can't run unchecked
         self.assertEqual(self.posts()[-1][1], {"host_id": 7, "script_contents": READ_ONLY})
         self.fake.requests.clear()
         rc, _, err = self.deckhand("run", "PC-0001", "--saved", "fix.ps1", "--yes")
@@ -99,8 +139,9 @@ class RunYesTests(unittest.TestCase):
         self.assertIn("Remove-Item", err)
         self.assertEqual(self.runs(), [])
 
-    def test_library_script_without_yes_runs_by_name(self):
+    def test_library_script_that_changes_runs_by_name_after_the_question(self):
         self.fake.routes[SCRIPTS3] = (200, {"scripts": [{"id": 11, "name": "Get-DiskDiag.ps1"}]})
+        self.fake.routes[("GET", "/api/v1/fleet/scripts/11?alt=media")] = (200, CHANGES)
         rc, _, err = self.deckhand("run", "PC-0001", "--saved", "Get-DiskDiag.ps1", "--no-log", answers=["y"])
         self.assertEqual(rc, 0, err)
         self.assertEqual(self.posts()[-1][1], {"host_id": 7, "script_name": "Get-DiskDiag.ps1", "fleet_id": 3})

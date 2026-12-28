@@ -123,7 +123,7 @@ class FleetRepoCommands:
             diffs += [{"scope": f["name"], "file": "", "kind": "fleet", "name": f["name"], "side": "fleet"}
                       for k, f in sorted(fleets.items()) if k not in files]
         if opts.get("--json"):
-            self.out(json.dumps({"differences": diffs, "not_compared": notes}, indent=2))
+            self.out_json({"differences": diffs, "not_compared": notes})
             return 1 if diffs else 0
         u = self.ui
         for n in notes:

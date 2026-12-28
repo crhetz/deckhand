@@ -152,6 +152,7 @@ details.raw pre{margin:6px 0 0;background:var(--code);color:var(--codefg);font:1
   </div>
   <div id="body"></div>
 </div>
+<div id="say" role="status" style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)"></div>
 <script>
 "use strict";
 const ICONS = {
@@ -172,19 +173,33 @@ const ICONS = {
 };
 function icon(n, s){ s = s || 16; return '<svg width="'+s+'" height="'+s+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(ICONS[n]||ICONS.box)+'</svg>'; }
 function esc(s){ return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
-function store(k, v){ try { if(v === undefined) return JSON.parse(localStorage.getItem(k) || "null"); localStorage.setItem(k, JSON.stringify(v)); } catch(e){ return null; } }
+// recent PCs hold names and emails, so they end with the window; the theme stays
+function store(k, v){ try { const s = k === "dk-recent" ? sessionStorage : localStorage; if(v === undefined) return JSON.parse(s.getItem(k) || "null"); s.setItem(k, JSON.stringify(v)); } catch(e){ return null; } }
+try { localStorage.removeItem("dk-recent"); } catch(e){}
 
 // ---- key + API -------------------------------------------------------------
 let KEY = "";
-(function(){ const m = /[#&]k=([^&]+)/.exec(location.hash); if(m){ KEY = decodeURIComponent(m[1]); try{ sessionStorage.setItem("dk", KEY); }catch(e){} history.replaceState(null, "", location.pathname); } else { try{ KEY = sessionStorage.getItem("dk") || ""; }catch(e){} } })();
+const ready = (async () => {   // the link holds a one-use ticket; trade it for the session key
+  const m = /[#&]t=([^&]+)/.exec(location.hash);
+  if(!m){ try{ KEY = sessionStorage.getItem("dk") || ""; }catch(e){} return; }
+  history.replaceState(null, "", location.pathname);
+  const r = await fetch("/api/session", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({ticket: decodeURIComponent(m[1])})}), j = await r.json();
+  if(!r.ok) throw new Error(j.error);
+  KEY = j.key; try{ sessionStorage.setItem("dk", KEY); }catch(e){}
+})();
 async function api(path, body){
+  await ready;
   const r = await fetch(path, {method: body ? "POST" : "GET", headers: Object.assign({"X-Deckhand-Key": KEY}, body ? {"Content-Type": "application/json"} : {}), body: body ? JSON.stringify(body) : undefined});
   let j = null; try { j = await r.json(); } catch(e){}
-  if(!r.ok) { const err = new Error((j && j.error) || ("HTTP " + r.status)); err.hints = (j && j.hints) || []; throw err; }
+  if(!r.ok) { const err = new Error((j && j.error) || ("HTTP " + r.status)); err.hints = (j && j.hints) || []; err.confirm = (j && j.confirm) || ""; throw err; }
   return j;
 }
-setInterval(() => { api("/api/ping", {}).catch(() => {}); }, 15000);
-api("/api/ping", {}).catch(() => {});
+function say(t){ document.getElementById("say").textContent = t; }   // for screen readers
+let changing = false;   // a run that may change a PC is going; the server says so with every ping
+function ping(){ return api("/api/ping", {}).then(r => { changing = !!r.changing; }).catch(() => {}); }
+setInterval(ping, 15000);
+ping();
+addEventListener("beforeunload", e => { if(changing){ e.preventDefault(); e.returnValue = ""; } });
 
 // ---- theme -----------------------------------------------------------------
 const THEMES = ["system","light","dark"], TI = {system:'<circle cx="12" cy="12" r="7.5"/><path d="M12 4.5a7.5 7.5 0 0 1 0 15z" fill="currentColor"/>', light:'<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/>', dark:'<path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z"/>'};
@@ -255,7 +270,7 @@ async function openHost(h, keepArea){
 }
 const A = id => G.actions[id];
 function fbtn(id, alt){ const a = A(id); return '<button type="button" class="fx'+(alt ? " alt" : "")+'" data-a="'+esc(id)+'" title="'+esc(a.asks_first || a.about)+'">'+icon(alt ? "refresh" : "bolt", 12)+esc(a.title)+'</button>'; }
-function qbtn(id){ const a = A(id); return '<button type="button" class="qb" data-a="'+esc(id)+'" title="'+esc((a.changes ? "Asks first. " : "Read only. ") + (a.about||""))+'">'+(a.changes ? '<span class="cd"></span>' : icon(a.icon, 14))+esc(a.title)+'</button>'; }
+function qbtn(id){ const a = A(id); return '<button type="button" class="qb" data-a="'+esc(id)+'" title="'+esc((a.changes ? "Asks first. " : a.kind === "script" ? "Asks first unless the script only reads. " : "Read only. ") + (a.about||""))+'">'+(a.changes ? '<span class="cd"></span>' : icon(a.icon, 14))+esc(a.title)+'</button>'; }
 function drawGlance(){
   const h = G.host;
   body.innerHTML =
@@ -343,7 +358,12 @@ function confirmRun(a, go){
     '<div class="row"><button class="btn" type="button" data-x>Cancel</button><button class="btn primary" type="button" data-go>'+esc(a.title)+'</button></div></div>';
   document.body.appendChild(s);
   const close = () => { s.remove(); document.removeEventListener("keydown", k, true); };
-  function k(e){ if(e.key === "Escape"){ e.stopPropagation(); close(); } }
+  function k(e){
+    if(e.key === "Escape"){ e.stopPropagation(); close(); }
+    else if(e.key === "Tab"){   // two buttons: Tab stays between them
+      e.preventDefault(); const x = s.querySelector("[data-x]"); (document.activeElement === x ? s.querySelector("[data-go]") : x).focus();
+    }
+  }
   document.addEventListener("keydown", k, true);
   s.querySelector("[data-x]").onclick = close; s.onclick = e => { if(e.target === s) close(); };
   s.querySelector("[data-go]").onclick = () => { close(); go(); };
@@ -354,27 +374,45 @@ function outEl(){
   if(!out){ const d = document.getElementById("drill"); d.className = "drill fade"; d.hidden = false; d.innerHTML = '<div class="out" id="pout"></div>'; openArea = null; body.querySelectorAll(".ix").forEach(x => x.classList.remove("open")); out = document.getElementById("pout"); }
   out.hidden = false; return out;
 }
+let starting = false, shown = null;   // shown: the run in the output panel while it is going, {key, out, note}
 function runAction(id){
-  const a = A(id); if(!a) return;
+  const a = A(id); if(!a || starting) return;
+  const key = G.host.id + "/" + id, live = () => shown && document.body.contains(shown.out);
+  if(live() && shown.key === key) return;   // a double press: it is already running
   const go = async () => {
+    if(starting) return;
     const out = outEl(), host = G.host;
-    out.innerHTML = head(a, host, "run", "Starting") + '<div class="steps"></div>';
-    clearInterval(pollTimer);
-    let jid;
-    try { jid = (await api("/api/run", {host_id: host.id, action: id, confirmed: a.changes ? true : undefined})).job; }
-    catch(e){ out.innerHTML = head(a, host, "failed", "Did not start") + lines([["bad", e.message]].concat((e.hints||[]).map(x => ["info", x]))); return; }
+    if(!live()) out.innerHTML = head(a, host, "run", "Starting") + '<div class="steps"></div>';
+    let jid; starting = true;
+    try { const r = await api("/api/run", {host_id: host.id, action: id, confirmed: a.changes ? true : undefined}); jid = r.job; if(r.changes) changing = true; }
+    catch(e){
+      starting = false;
+      if(e.confirm){   // the script is not read-only: ask, then run it as a change
+        if(!live()) out.innerHTML = head(a, host, "failed", "Not started");
+        a.changes = true; a.asks_first = e.confirm;
+        if(G && G.host.id === host.id) confirmRun(a, go);
+        return;
+      }
+      say(a.title + " did not start. " + e.message);
+      if(live()){ shown.note = e.message; return; }   // keep the running one on screen and say why this one did not start
+      out.innerHTML = head(a, host, "failed", "Did not start") + lines([["bad", e.message]].concat((e.hints||[]).map(x => ["info", x]))); return; }
+    starting = false; clearInterval(pollTimer);
+    say(a.title + " started on " + host.name);
+    const mine = shown = {key, out, note: ""};
     const tick = async () => {
       let j; try { j = await api("/api/job/" + jid); } catch(e){ return; }
-      if(!document.body.contains(out)) { clearInterval(pollTimer); return; }
+      if(shown !== mine) return;
+      if(!document.body.contains(out)) { clearInterval(pollTimer); shown = null; return; }
       const t = j.state === "running" ? "Running" : (j.state === "done" ? "Done in " + j.secs + " s" : "Failed after " + j.secs + " s");
-      out.innerHTML = head(a, host, j.state, t) + (j.steps.length && j.state === "running" ? '<div class="steps">'+j.steps.map(s => '<span>'+esc(s)+'…</span>').join("")+'</div>' : '') + lines(j.lines) +
+      out.innerHTML = head(a, host, j.state, t) + (j.steps.length && j.state === "running" ? '<div class="steps">'+j.steps.map(s => '<span>'+esc(s)+'…</span>').join("")+'</div>' : '') + lines(j.lines) + lines((mine.note ? [["warn", mine.note]] : []).concat(j.log_error ? [["warn", j.log_error]] : [])) +
         (j.raw ? '<details class="raw"><summary>Full output</summary><pre>'+esc(j.raw)+'</pre></details>' : '') +
         (j.state !== "running" ? '<div class="of"><span>'+esc(j.via)+'</span><span>Logged in Fleet under your name</span><span class="sp"></span><button type="button" data-copy>Copy for ticket</button>'+(a.kind !== "report" ? '<button type="button" data-reload>Refresh view</button>' : '')+'</div>' : '');
       const cb = out.querySelector("[data-copy]");
       if(cb) cb.onclick = () => { const txt = a.title+" on "+host.name+(host.user ? " ("+host.user+")" : "")+"\n"+j.lines.map(l => "- "+l[1]).join("\n"); const done = () => { cb.textContent = "Copied"; setTimeout(() => cb.textContent = "Copy for ticket", 1500); }; try { navigator.clipboard.writeText(txt).then(done, done); } catch(e){ done(); } };
       const rl = out.querySelector("[data-reload]"); if(rl) rl.onclick = () => openHost(G.host, true);
       if(j.state !== "running"){
-        clearInterval(pollTimer);
+        clearInterval(pollTimer); shown = null; ping();
+        say(a.title + " on " + host.name + ": " + t + ". " + (j.lines[0] ? j.lines[0][1] : ""));
         if(id === "refetch" && j.state === "done" && host.online) setTimeout(() => { if(G && G.host.id === host.id) openHost(G.host, true); }, 20000);
       }
     };

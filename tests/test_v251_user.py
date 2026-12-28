@@ -5,7 +5,7 @@ import unittest
 import test_commands as tc
 from test_commands import PC
 
-from deckhand import dex, support
+from deckhand import dex, glance
 from deckhand import endpoints as E
 from deckhand.commands import questions
 
@@ -18,7 +18,7 @@ class OneUserRuleTests(unittest.TestCase):
     def test_every_copy_uses_the_idp_user(self):
         self.assertEqual(dex.user_of(H), "jane.doe")
         self.assertEqual(questions._user(H), "jane.doe@example.com")
-        self.assertEqual(support._user(H, [CHROME]), "jane.doe@example.com")
+        self.assertEqual(glance.user_of(H, [CHROME]), "jane.doe@example.com")
         self.assertEqual(questions._user(dict(PC, device_mapping=[])), "-")
 
     def test_host_search_asks_for_users(self):

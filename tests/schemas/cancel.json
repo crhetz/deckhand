@@ -1,0 +1,12 @@
+{
+  "$comment": "deckhand --json data for kind cancel (envelope: {deckhand: 1, kind, data})",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "uuid",
+      "type"
+    ],
+    "properties": {}
+  }
+}

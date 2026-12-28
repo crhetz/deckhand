@@ -67,9 +67,12 @@ def cli(*args: str, timeout: int = 120) -> str:
 def cli_json(*args: str, timeout: int = 120) -> dict:
     out = cli(*args, "--json", timeout=timeout)
     try:
-        return json.loads(out)
+        env = json.loads(out)
     except ValueError:
         raise CliError("deckhand %s --json did not return JSON." % args[0]) from None
+    if not isinstance(env, dict) or env.get("deckhand") != 1 or "data" not in env:
+        raise CliError("deckhand %s --json sent an answer this TUI does not know (expected {\"deckhand\": 1, ...})." % args[0])
+    return env["data"]
 
 
 def name_of(h: dict) -> str:
@@ -693,7 +696,7 @@ class DeckhandTui(App):
                 self.load_detail(h)
 
         self.push_screen(PickScreen("Run a saved script on %s" % name_of(h),
-                                    "Next, deckhand shows the host card and asks y/N, then waits for the output.",
+                                    "Next, deckhand shows the host card, asks y/N unless the script is read-only, and waits for the output.",
                                     [(n, n) for n in names]), done)
 
     def action_diag(self) -> None:
@@ -750,8 +753,8 @@ class DeckhandTui(App):
         name = name_of(self.current) if self.current else "the selected host"
         yield SystemCommand("Refetch " + name, "Ask the host for fresh data (runs in the background)", self.action_refetch)
         yield SystemCommand("Install on " + name, "Pick a package; deckhand asks y/N", self.action_install)
-        yield SystemCommand("Run a saved script on " + name, "Pick a script; deckhand asks y/N", self.action_run_script)
-        yield SystemCommand("Run a diagnostic on " + name, "From your diag folder; deckhand asks y/N", self.action_diag)
+        yield SystemCommand("Run a saved script on " + name, "Pick a script; deckhand asks y/N unless it is read-only", self.action_run_script)
+        yield SystemCommand("Run a diagnostic on " + name, "From your diag folder; deckhand asks y/N unless it is read-only", self.action_diag)
         yield SystemCommand("Open %s in Fleet" % name, "In your browser", self.action_open)
         yield SystemCommand("Reload hosts", "Ask Fleet for the host list again (F5)", self.action_reload)
         yield SystemCommand("Show all hosts", "Clear a Fleet search (Enter in the filter box searches)", self.action_show_all)

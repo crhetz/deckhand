@@ -1,0 +1,34 @@
+{
+  "$comment": "deckhand --json data for kind lint (envelope: {deckhand: 1, kind, data})",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "name",
+      "kind",
+      "chars",
+      "ok",
+      "read_only",
+      "checks"
+    ],
+    "properties": {
+      "ok": {
+        "type": "boolean"
+      },
+      "chars": {
+        "type": "integer"
+      },
+      "checks": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "state",
+            "check",
+            "detail"
+          ]
+        }
+      }
+    }
+  }
+}

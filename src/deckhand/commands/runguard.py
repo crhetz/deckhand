@@ -1,57 +1,62 @@
-"""The --yes gate of deckhand run: it may skip the [y/N] only for a script that passes the
-read-only check (readonly.py), and it says so on screen and in the run's log."""
+"""When deckhand run asks: a script that passes the read-only check (readonly.py) runs right after the
+card, without a [y/N] and without a terminal; every other script asks, and no option skips that.
+--yes only insists: it stops, before the card, unless the script is read-only. The card and the
+question themselves are drawn in changes.py."""
 from __future__ import annotations
 
 from .. import endpoints as E
 from .. import readonly
-
+from ..api import FleetError
 
 SEND_LIMIT = 10000  # characters; Fleet's UnsavedScriptMaxRuneLen (server/fleet/scripts.go). Saved scripts may be 500,000.
 
 
 class RunGuard:
-    def must_be_read_only(self, label, text, saved, hosts):
-        """--yes is only for read-only scripts (readonly.check). A library script is checked in every
-        fleet it runs from. Stops, naming the reasons, when it is not; nothing has run yet.
-        Returns {fleet id: checked text} for a library script ({} for a file): run sends that exact
-        text, so an edit made in Fleet between the check and the run can't slip through unchecked."""
-        copies = [(None, label, text)] if not saved else self.library_texts(saved, hosts)
-        reasons = []
+    def check_read_only(self, label, text, saved, hosts, insist=False):
+        """Checks the script (a library script in every fleet it runs from) before the card. Returns
+        (why, pinned). why: [] = read-only, runs without a question; else the reasons it asks.
+        pinned: {fleet id: checked text} for a library script; run sends that exact text, so an edit
+        made in Fleet between the check and the run can't slip through unchecked. A script that can't
+        be read or sent that way is never taken as read-only. insist (--yes): stop instead of asking.
+        Sets ro_how: what checked it, for the line that says it does not ask."""
+        copies, why = ([(None, label, text)], []) if not saved else self.library_texts(saved, hosts)
+        self.ro_how = ""
         for _tid, where, body in copies:
-            ok, why = readonly.check(body, readonly.kind_of(saved or label))
-            reasons += [("%s: %s" % (where, w)) if saved and len(copies) > 1 else w for w in why]
-        if reasons:
-            shown = reasons[:6] + (["... and %d more" % (len(reasons) - 6)] if len(reasons) > 6 else [])
+            _ok, reasons, self.ro_how = readonly.check_full(body, readonly.kind_of(saved or label))
+            why += [("%s: %s" % (where, w)) if len(hosts) > 1 and saved else w for w in reasons]
+        if saved and not why:
+            why = ["%s: over %s characters, so deckhand can't send the checked text" % (where, format(SEND_LIMIT, ","))
+                   for _tid, where, body in copies if len(body) > SEND_LIMIT]
+        if why and insist:
             self.ui.usage_die("--yes is only for read-only scripts, and %s may change the PC. Nothing ran." % label,
-                              *(shown + ["Leave out --yes and answer the y/N, or mark a real diagnostic read-only in a comment."]))
-        if not saved:
-            return {}
-        big = [where for _tid, where, body in copies if len(body) > SEND_LIMIT]
-        if big:
-            self.ui.usage_die("--yes sends the checked text of %s, and it is over Fleet's %s-character limit for that (%s). Nothing ran."
-                              % (label, format(SEND_LIMIT, ","), ", ".join(big)),
-                              "Leave out --yes and answer the y/N: Fleet then runs its saved copy by name.")
-        return {tid: body for tid, _where, body in copies}
+                              *(some(why, 6) + ["Leave out --yes and answer the y/N. Why it isn't read-only: deckhand lint %s" % label]))
+        return why, ({tid: body for tid, _where, body in copies} if saved and not why else {})
 
     def library_texts(self, name, hosts):
-        """[(fleet id, fleet, text)] of the library script with this exact name in each of the hosts' fleets."""
-        out = []
+        """([(fleet id, fleet, text)], [what could not be read]) for the library script with this exact
+        name in each of the hosts' fleets. A fleet without it stops the run."""
+        out, unread = [], []
         for tid, tname in {x["team_id"]: x["team"] for x in hosts}.items():
             rows = self.get(E.scripts(tid), "Listing scripts in %s" % tname, label="Loading scripts in %s" % tname).get("scripts") or []
             sid = next((s.get("id") for s in rows if s.get("name") == name), None)
             if sid is None:
                 self.ui.die("No script named '%s' in %s; nothing ran." % (name, tname), "List them: deckhand scripts --fleet \"%s\"" % tname)
-            body = self.get(E.script_contents(sid), "Reading %s" % name, label="Reading %s in %s" % (name, tname))
-            if not isinstance(body, str):
-                self.ui.die("Fleet did not send %s (%s) as text, so it can't be checked for --yes." % (name, tname),
-                            "Leave out --yes and answer the y/N.")
-            out.append((tid, tname, body))
-        return out
+            try:
+                body = self.fleet.get(E.script_contents(sid), "Reading %s" % name, label="Reading %s in %s" % (name, tname))
+            except FleetError as e:
+                unread.append("%s: could not be read to check it (%s)" % (tname, e))
+                continue
+            if isinstance(body, str):
+                out.append((tid, tname, body))
+            else:
+                unread.append("%s: Fleet did not send it as text, so it could not be checked" % tname)
+        return out, unread
 
-    def go_ahead(self, question, yes):
-        """The [y/N] after the card. With --yes (checked read-only before the card) it says so plainly
-        instead of asking; the line shows even with -q, and the run's log records it."""
-        if not yes:
-            return self.ui.confirm(question)
-        self.ui.warn("Confirmation skipped (--yes): the script passed the read-only check.")
-        return True
+
+def kind_text(why):
+    """The card's Kind line: whether it asks, and why."""
+    return "may change the PC: %s" % "; ".join(some(why, 3)) if why else "read-only, runs without a question"
+
+
+def some(items, n):
+    return items[:n] + (["... and %d more" % (len(items) - n)] if len(items) > n else [])

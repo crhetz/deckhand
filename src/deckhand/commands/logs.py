@@ -2,13 +2,14 @@
 newest first. Reads files only; no Fleet call."""
 from __future__ import annotations
 
-import json
 import os
 import re
 import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
+
+from .. import change
 
 _NAME = re.compile(r"^(?P<kind>[a-z]+)-(?:(?P<what>.+?)-)?(?P<ts>\d{8}-\d{6})(?:-\d+)?\.(?:txt|log|patch)$")
 _RESULT = re.compile(r"^RESULT:\s*(.*)$", re.M)
@@ -53,6 +54,8 @@ class LogCommands:
         folder = self.cfg.log_dir
         if opts.get("--open"):
             return self._open_folder(folder)
+        if opts.get("--changes"):
+            return self._changes(pos[0] if pos else "", opts)
         rows = read_logs(folder)
         if pos:
             want = pos[0].lower()
@@ -66,7 +69,7 @@ class LogCommands:
             self.out(f.read_text(encoding="utf-8", errors="replace").rstrip("\n"))
             return 0
         if opts.get("--json"):
-            self.out(json.dumps(rows[:limit]))
+            self.out_json(rows[:limit], kind="logs")
             return 0
         if not rows:
             u.info("No logs%s in %s yet." % (" for %s" % pos[0] if pos else "", folder))
@@ -75,6 +78,30 @@ class LogCommands:
                   [[r["when"], r["kind"], r["what"] or "-", r["script"] or "-", r["result"] or "-"] for r in rows[:limit]],
                   opts, flex=3, footer="%d of %d logs in %s%s" % (min(limit, len(rows)), len(rows), folder,
                                                                  "; --limit shows more" if len(rows) > limit else ""))
+        return 0
+
+    def _changes(self, host, opts):
+        """The audit log: every change deckhand (and the support desk) made, newest first."""
+        u = self.ui
+        rows, bad = change.read(self.cfg.log_dir)
+        rows = change.fold(rows)
+        if host:
+            want = host.lower()
+            rows = [r for r in rows if want in (str(r.get("host") or "")).lower() or want == (str(r.get("serial") or "")).lower()]
+        if bad:
+            u.warn("%d line%s in the audit log %s not JSON and %s left out." % (bad, "" if bad == 1 else "s", "is" if bad == 1 else "are",
+                                                                                "was" if bad == 1 else "were"))
+        limit = int(opts.get("--limit", "20"))
+        if opts.get("--json"):
+            self.out_json(rows[:limit], kind="changes")
+            return 0
+        if not rows:
+            u.info("No changes%s in the audit log (%s)." % (" on %s" % host if host else "", self.cfg.log_dir))
+            return 4 if host else 0
+        self.emit(["When", "Who", "Via", "What", "Target", "Host", "Result"],
+                  [[(r.get("when") or "")[:16].replace("T", " "), r.get("who") or "-", r.get("via") or "-", r.get("action") or "-",
+                    r.get("target") or "-", r.get("host") or "-", r.get("result") or "-"] for r in rows[:limit]],
+                  opts, flex=6, footer="%d of %d changes%s" % (min(limit, len(rows)), len(rows), "; --limit shows more" if len(rows) > limit else ""))
         return 0
 
     def _open_folder(self, folder):

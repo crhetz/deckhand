@@ -15,6 +15,9 @@ from ..api import Fleet, FleetError, host_name, match_name
 from ..ui import UI, Abort, is_terminal
 
 
+JSON_VERSION = 1   # the --json envelope's version; bump only when a shape changes in a breaking way
+
+
 class Base:
     def __init__(self, ui: UI, cfg: config.Config):
         self.ui, self.cfg = ui, cfg
@@ -62,12 +65,25 @@ class Base:
             i += 1
         if max_pos is not None and len(pos) > max_pos:
             self.ui.usage_die("Too many arguments: %s" % " ".join(pos[max_pos:]), "Run: deckhand %s --help" % self.cmd)
+        if opts.get("--raw"):
+            opts["--json"] = True   # --raw is --json without the envelope
+        self.opts = opts
         return opts, pos
 
-    def emit(self, headers, rows, opts, footer="", flex=None, raw=None):
+    def out_json(self, data, raw=None, kind=None):
+        """--json: {"deckhand": 1, "kind": <command>, "data": ...}, the shape tests/schemas/<kind>.json
+        describes. --raw (where offered): Fleet's own answer, as it sent it."""
+        if (getattr(self, "opts", None) or {}).get("--raw"):
+            if raw is None:
+                self.ui.usage_die("--raw is only for answers that come straight from Fleet.", "Use --json.")
+            self.out(json.dumps(raw))
+            return
+        self.out(json.dumps({"deckhand": JSON_VERSION, "kind": kind or self.cmd, "data": data}))
+
+    def emit(self, headers, rows, opts, footer="", flex=None, raw=None, kind=None):
         """One table out: --json (raw, or the rows as objects), --csv, or render.table."""
-        if opts.get("--json"):
-            self.out(json.dumps(raw if raw is not None else [dict(zip(headers, r)) for r in rows]))
+        if opts.get("--json") or opts.get("--raw"):
+            self.out_json(raw if raw is not None else [dict(zip(headers, r)) for r in rows], raw=raw, kind=kind)
         elif opts.get("--csv"):
             import csv
             w = csv.writer(sys.stdout, lineterminator="\n")
@@ -108,14 +124,6 @@ class Base:
             return self.fleet.get(path, what, label=label, **kw) or {}
         except FleetError as e:
             self.fail(e)
-
-    def dry_stop(self):
-        """After the card: with --dry-run, say nothing was sent and stop (True). It never asks, so it
-        also works without a terminal."""
-        if getattr(self, "dry", False):
-            self.ui.info("Dry run: that is what would happen. Nothing was sent to Fleet.")
-            return True
-        return False
 
     def get_all(self, make_path, key, what, label=None):
         """Every row of a paged Fleet list (Fleet.get_all), or stop with the error."""

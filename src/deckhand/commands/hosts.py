@@ -1,7 +1,6 @@
 """Looking things up: host, hosts, open, dex, scripts, labels."""
 from __future__ import annotations
 
-import json
 import os
 import sys
 from pathlib import Path
@@ -22,7 +21,7 @@ class HostCommands:
             self.ui.usage_die("Which host? Give a hostname or serial number.", "Example: deckhand host PC-0001")
         h = self.resolve(ident)
         if js:
-            self.out(json.dumps({"host": h["json"]}))
+            self.out_json({"host": h["json"]}, raw={"host": h["json"]})
             return 0
         render.cmd_host_card({"host": h["json"]}, ["--all"] if all_ else [])
         return 0
@@ -80,7 +79,7 @@ class HostCommands:
                 page += 1
             body = {"hosts": hosts[:int(limit)]}
         if opts.get("--json"):
-            self.out(json.dumps(body))
+            self.out_json(body, raw=body)
             return 0
         if opts.get("--csv"):
             rows = [[host_name(h), h.get("hardware_serial"), render.os_of(h), render.team_name(h), h.get("status"),
@@ -177,7 +176,7 @@ class HostCommands:
             body = self.get(E.host_scripts(h["id"]), "Listing scripts for %s" % h["name"],
                             label="Loading scripts for %s" % h["name"])
             if js:
-                self.out(json.dumps(body))
+                self.out_json(body, raw=body)
                 return 0
             self.ui.header("Scripts %s can run  %s(fleet %s)%s" % (h["name"], self.ui.D, h["team"], self.ui.R))
             render.cmd_host_scripts_table(body)
@@ -187,7 +186,7 @@ class HostCommands:
         tid, tname = self.fleet.find_team(fleet)
         body = self.get(E.scripts(tid), "Listing scripts", label="Loading scripts in %s" % tname)
         if js:
-            self.out(json.dumps(body))
+            self.out_json(body, raw=body)
             return 0
         self.ui.header("Scripts in %s" % tname)
         render.cmd_scripts_table(body)
@@ -201,7 +200,7 @@ class HostCommands:
             return self.label_hosts(name, js)
         body = self.get(E.LABELS, "Listing labels", label="Loading labels")
         if js:
-            self.out(json.dumps(body))
+            self.out_json(body, raw=body)
             return 0
         render.cmd_labels_table(body, ["--all"] if all_ else [])
         return 0
@@ -212,7 +211,7 @@ class HostCommands:
         body = {"hosts": self.get_all(lambda pg, n: E.label_hosts(lid, pg, n), "hosts", "Listing hosts in %s" % lname,
                                       label="Loading hosts in %s" % lname)}
         if js:
-            self.out(json.dumps(body))
+            self.out_json(body, raw=body, kind="label-hosts")
             return 0
         self.ui.header("Hosts in %s" % lname)
         self.show_hosts(body, 500, "in %s" % lname)

@@ -1,4 +1,5 @@
-"""The support desk behind `deckhand serve`: the curated list, the at-a-glance view, and runs.
+"""The support desk behind `deckhand serve`: the curated list, who sees what, search, and what a run says.
+The at-a-glance view is glance.py (rules) and words.py (sentences).
 
 Everything the desk can show or run comes from one support file (the `support_file`
 setting, YAML). Anything not in it never appears. Each action names the lowest tier that
@@ -12,22 +13,24 @@ Fleet enforces.
 
 Action kinds:
   report:   a saved report (query) run live on the one host   (read only)
-  script:   a saved script from the host's fleet               (asks first if `asks_first` is set)
+  script:   a saved script from the host's fleet               (asks first if `asks_first` is set, or if
+            the script does not pass the read-only check of readonly.py)
   software: install or reinstall a package the host can install (always asks first)
   refetch:  built in; ask the host for fresh details now
+`aliases:` on an area or an action adds words a page's search can find it by.
+`page:` names the folder of a team's own page, next to this file (desklook.py).
 Anything listed under `never:` is refused at load time, even if someone adds it above.
 """
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
 
 from . import endpoints as E
-from . import render
-from .api import Fleet, FleetError, fleet_id_of, fleet_name_of, host_name, os_text
+from . import readonly
+from .api import Fleet, FleetError, fleet_id_of, fleet_name_of, host_name
 
 TIERS = ["help-desk", "it-support", "engineer"]
 TIER_NAMES = {"help-desk": "Help Desk", "it-support": "IT Support", "engineer": "IT Support Engineer"}
@@ -68,9 +71,12 @@ def load(path) -> dict:
         raise SupportError("%s is not valid YAML: %s" % (p, e)) from e
     if not isinstance(data, dict):
         raise SupportError("%s must hold areas: and actions:." % p)
-    unknown = sorted(set(data) - {"title", "email_domain", "refetch", "areas", "actions", "never"})
+    unknown = sorted(set(data) - {"title", "email_domain", "refetch", "areas", "actions", "never", "page"})
     if unknown:
         raise SupportError("%s has unknown key(s): %s" % (p, ", ".join(unknown)))
+    page = data.get("page") or ""
+    if not isinstance(page, str):
+        raise SupportError("%s: page must be the folder of your team's page, like ./page." % p)
     never = [n.lower() for n in _list(data.get("never"), "never")]
 
     actions = {}
@@ -82,7 +88,7 @@ def load(path) -> dict:
         where = "action '%s'" % aid
         if aid in actions or aid == REFETCH:
             raise SupportError("%s is listed twice (or uses the built-in name refetch)." % where)
-        bad = sorted(set(a) - {"id", "title", "about", "icon", "who", "report", "script", "software", "do", "asks_first"})
+        bad = sorted(set(a) - {"id", "title", "about", "icon", "who", "report", "script", "software", "do", "asks_first", "aliases"})
         if bad:
             raise SupportError("%s has unknown key(s): %s" % (where, ", ".join(bad)))
         kinds = [k for k in ("report", "script", "software") if a.get(k)]
@@ -107,7 +113,7 @@ def load(path) -> dict:
         if icon not in ICONS:
             raise SupportError("%s: icon must be one of %s." % (where, ", ".join(sorted(ICONS))))
         actions[aid] = {"id": aid, "title": str(a.get("title") or target), "about": str(a.get("about") or ""), "icon": icon,
-                        "who": who, "kind": kind, "target": target, "do": do, "asks_first": str(asks)}
+                        "who": who, "kind": kind, "target": target, "do": do, "asks_first": str(asks), "aliases": _list(a.get("aliases"), where + " aliases")}
 
     refetch_who = data.get("refetch", "it-support")
     if refetch_who not in TIERS + ["off"]:
@@ -122,7 +128,7 @@ def load(path) -> dict:
         if ar["id"] in seen:
             raise SupportError("%s is listed twice." % where)
         seen.add(ar["id"])
-        bad = sorted(set(ar) - {"id", "name", "icon", "ok", "builtin", "problems", "checks", "fix", "warn_below", "bad_below", "warn_days", "bad_days"})
+        bad = sorted(set(ar) - {"id", "name", "icon", "ok", "builtin", "problems", "checks", "fix", "warn_below", "bad_below", "warn_days", "bad_days", "aliases"})
         if bad:
             raise SupportError("%s has unknown key(s): %s" % (where, ", ".join(bad)))
         if ar.get("builtin") and ar["builtin"] not in BUILTINS:
@@ -146,11 +152,12 @@ def load(path) -> dict:
                 raise SupportError("%s uses action '%s', which is not under actions:." % (where, ref))
         areas.append({"id": str(ar["id"]), "name": str(ar["name"]), "icon": icon, "ok": str(ar.get("ok") or "OK"),
                       "builtin": ar.get("builtin"), "problems": problems, "checks": checks, "fix": fix,
+                      "aliases": _list(ar.get("aliases"), where + " aliases"),
                       "warn_below": float(ar.get("warn_below", 20)), "bad_below": float(ar.get("bad_below", 10)),
                       "warn_days": float(ar.get("warn_days", 14)), "bad_days": float(ar.get("bad_days", 30))})
     if not areas:
         raise SupportError("%s has no areas:. Add at least one." % p)
-    return {"path": str(p), "title": str(data.get("title") or "Support Desk"), "email_domain": str(data.get("email_domain") or ""),
+    return {"path": str(p), "page": str(p.parent / Path(page).expanduser()) if page else "", "title": str(data.get("title") or "Support Desk"), "email_domain": str(data.get("email_domain") or ""),
             "refetch": refetch_who, "areas": areas, "actions": actions}
 
 
@@ -180,13 +187,72 @@ def visible(sup, tier):
     acts = [a for a in sup["actions"].values() if TIERS.index(a["who"]) <= tier]
     if sup["refetch"] != "off" and TIERS.index(sup["refetch"]) <= tier:
         acts.append({"id": REFETCH, "title": "Refresh host details", "about": "Ask the PC to send fresh details to Fleet now.",
-                     "icon": "refresh", "who": sup["refetch"], "kind": "refetch", "target": "", "do": "", "asks_first": ""})
+                     "icon": "refresh", "who": sup["refetch"], "kind": "refetch", "target": "", "do": "", "asks_first": "", "aliases": []})
     return {a["id"]: a for a in acts}
 
 
 def public(a):
     return {"id": a["id"], "title": a["title"], "about": a["about"], "icon": a["icon"], "kind": a["kind"],
-            "changes": bool(a["asks_first"]) or a["kind"] == "software", "asks_first": a["asks_first"]}
+            "changes": needs_ok(a), "asks_first": a["asks_first"], "aliases": a["aliases"]}
+
+
+# ============================================================================ does it ask first?
+def needs_ok(a):
+    """The support file itself says this one changes the PC."""
+    return bool(a["asks_first"]) or a["kind"] == "software"
+
+
+def _may_change(reasons):
+    more = len(reasons) - 3
+    return "This script may change the PC (%s%s)." % ("; ".join(reasons[:3]), "; and %d more" % more if more > 0 else "")
+
+
+def why_ask(fleet: Fleet, a, h):
+    """For a script without asks_first: "" when the copy in the host's fleet passes the same read-only
+    check as `run`, else the sentence to confirm. Read fresh for every run, so an edit in Fleet
+    counts at once. A script that can't be read asks first; it is never taken as read-only."""
+    tid = fleet_id_of(h)
+    try:
+        rows = (fleet.get(E.scripts(tid), "Listing scripts in %s" % fleet_name_of(h)) or {}).get("scripts") or []
+        sid = next((s.get("id") for s in rows if s.get("name") == a["target"]), None)
+        text = fleet.get(E.script_contents(sid), "Reading %s" % a["target"]) if sid is not None else None
+    except FleetError as e:
+        return "deckhand could not read this script to check that it only reads, so it may change the PC. (%s)" % e
+    if sid is None:
+        raise FleetError("%s is not in %s's script library." % (a["target"], fleet_name_of(h)),
+                         ["Add it to that fleet in the gitops repo, or fix the name in the support file."], 404)
+    if not isinstance(text, str):
+        return "Fleet did not send this script as text, so deckhand could not check that it only reads. It may change the PC."
+    ok, reasons = readonly.check(text, readonly.kind_of(a["target"]))
+    return "" if ok else _may_change(reasons)
+
+
+def warnings(sup, repo):
+    """What `serve --check` warns about, as [(what, why)]. Offline: scripts are read from the gitops
+    repo clone, so the copy in Fleet may differ; the run itself checks Fleet's copy."""
+    out, files = [], {}
+    wanted = {a["target"] for a in sup["actions"].values() if a["kind"] == "script" and not a["asks_first"]}
+    if wanted and Path(repo).is_dir():
+        for p in sorted(Path(repo).rglob("*")):
+            if p.name in wanted and ".git" not in p.parts and p.is_file():
+                files.setdefault(p.name, []).append(p)
+    for a in sup["actions"].values():
+        if a["kind"] != "report" and TIERS.index(a["who"]) < TIERS.index("engineer"):
+            out.append((a["title"], "is on the %s list, but Fleet refuses scripts and installs for that role. Use who: engineer." % TIER_NAMES[a["who"]]))
+        if a["target"] not in wanted or a["kind"] != "script" or a["asks_first"]:
+            continue
+        if a["target"] not in files:
+            out.append((a["title"], "was not checked: %s is not in %s. The desk checks Fleet's copy when it runs." % (a["target"], repo)))
+            continue
+        for p in files[a["target"]]:
+            try:
+                ok, reasons = readonly.check(p.read_text(encoding="utf-8-sig"), readonly.kind_of(p.name))
+            except (OSError, UnicodeDecodeError) as e:
+                ok, reasons = False, ["can't be read: %s" % e]
+            if not ok:
+                out.append((a["title"], "has no asks_first, but will ask first. %s" % _may_change(reasons)))
+                break
+    return out
 
 
 # ============================================================================ search
@@ -209,127 +275,7 @@ def user_email(h):
     return ""
 
 
-# ============================================================================ at a glance
-def ago(iso, now=None):
-    if not iso:
-        return "never"
-    try:
-        t = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
-    except ValueError:
-        return "?"
-    s = max(0, int(((now or datetime.now(timezone.utc)) - t).total_seconds()))
-    if s < 90:
-        return "just now"
-    if s < 3600:
-        return "%d min ago" % (s // 60)
-    if s < 86400 * 2:
-        return "%d h ago" % (s // 3600)
-    return "%d days ago" % (s // 86400)
-
-
-def _num(v):
-    try:
-        return float(v)
-    except (TypeError, ValueError):
-        return None
-
-
-def _builtin(ar, h, mapping, now):
-    b = ar["builtin"]
-    if b == "disk":
-        free, pct, total = _num(h.get("gigs_disk_space_available")), _num(h.get("percent_disk_space_available")), _num(h.get("gigs_total_disk_space"))
-        if free is None or pct is None:
-            return "warn", "Unknown", "Fleet has no disk size for this PC yet", []
-        s = "bad" if pct < ar["bad_below"] else "warn" if pct < ar["warn_below"] else "ok"
-        facts = [["Free", "%.1f GB" % free], ["Free %", "%.0f%%" % pct]] + ([["Size", "%.0f GB" % total]] if total else [])
-        return s, "%.0f GB free" % free, "%.0f%% free%s" % (pct, " of %.0f GB" % total if total else ""), facts
-    if b == "uptime":
-        ns = _num(h.get("uptime"))
-        if ns is None or ns <= 0:
-            return "warn", "Unknown", "Fleet has no uptime for this PC yet", []
-        days = ns / 1e9 / 86400
-        s = "bad" if days >= ar["bad_days"] else "warn" if days >= ar["warn_days"] else "ok"
-        val = "Up %d day%s" % (int(days), "" if int(days) == 1 else "s") if days >= 1 else "Up %d h" % int(ns / 1e9 / 3600)
-        facts = [["Last restart", (h.get("last_restarted_at") or "?")[:16].replace("T", " ")], ["Uptime", "%.1f days" % days]]
-        return s, val, "Restarted %s" % ago(h.get("last_restarted_at"), now) if h.get("last_restarted_at") else "", facts
-    if b == "user":
-        u = _user(h, mapping)
-        if not u:
-            return "ok", "No user", "Fleet has no signed-in user for this PC", []
-        emails = [m.get("email") for m in mapping if m.get("email") and m.get("email") != u]
-        return "ok", u.split("@")[0], u, [["User", e] for e in ([u] + emails)[:3]]
-    if b == "encryption":
-        on = h.get("disk_encryption_enabled")
-        if on is None:
-            return "warn", "Unknown", "Fleet has not reported disk encryption", []
-        return ("ok", "Encrypted", "Disk encryption is on", [["Disk encryption", "On"]]) if on else \
-               ("bad", "Not encrypted", "Disk encryption is off", [["Disk encryption", "Off"]])
-    raise SupportError("Unknown builtin %s" % b)
-
-
-def glance(sup, h, mapping, tier, now=None) -> dict:
-    """The at-a-glance view for one host, as plain data for the page."""
-    now = now or datetime.now(timezone.utc)
-    vis = visible(sup, tier)
-    labels = {(lb.get("name") or "") for lb in h.get("labels") or []}
-    failing = {(p.get("name") or "") for p in h.get("policies") or [] if p.get("response") == "fail"}
-    policies = {(p.get("name") or "") for p in h.get("policies") or []}
-    areas, issues = [], []
-    for ar in sup["areas"]:
-        s, val, ln, facts, hit = "ok", ar["ok"], "", [], None
-        for pr in ar["problems"]:
-            if (pr["label"] and pr["label"] in labels) or (pr["policy"] and pr["policy"] in failing):
-                hit = pr
-                break
-        if ar["builtin"]:
-            s, val, ln, facts = _builtin(ar, h, mapping, now)
-        if hit:
-            if not ar["builtin"] or {"warn": 1, "bad": 2}[hit["level"]] >= {"ok": 0, "warn": 1, "bad": 2}[s]:
-                s, val, ln = hit["level"], hit["say"], hit["detail"] or ln
-        if not ar["builtin"]:
-            # what was checked: matched problem first, then the rest, at most four rows
-            rows = []
-            for pr in ar["problems"]:
-                name = pr["label"] or pr["policy"]
-                if pr["label"]:
-                    st = "Yes" if name in labels else "No"
-                else:
-                    st = "Failing" if name in failing else ("Passing" if name in policies else "Not run")
-                rows.append((pr is hit, [pr["say"], st]))
-            facts = [r for _, r in sorted(rows, key=lambda x: not x[0])][:4]
-            if not ln:
-                ln = "%d check%s, nothing found" % (len(ar["problems"]), "" if len(ar["problems"]) == 1 else "s") if s == "ok" else ""
-        fix_ids = hit["fix"] if hit else (ar["fix"] if s != "ok" else [])
-        fixes = [f for f in fix_ids if f in vis]
-        all_fix = [f for f in (ar["fix"] + [x for pr in ar["problems"] for x in pr["fix"]]) if f in vis]
-        checks = [c for c in ar["checks"] if c in vis]
-        areas.append({"id": ar["id"], "name": ar["name"], "icon": ar["icon"], "s": s, "val": val, "ln": ln, "facts": facts,
-                      "checks": checks, "fixes": fixes, "more_fixes": [f for f in dict.fromkeys(all_fix) if f not in fixes]})
-        if s != "ok":
-            needs = bool(fix_ids) and not fixes
-            issues.append({"area": ar["id"], "s": s, "say": val, "detail": ln, "fixes": fixes, "needs_engineer": needs})
-    issues.sort(key=lambda i: i["s"] != "bad")
-    suggested = []
-    for i in issues:
-        for c in next(a for a in areas if a["id"] == i["area"])["checks"]:
-            if c not in suggested:
-                suggested.append(c)
-    fix_ids = {f for a in areas for f in a["fixes"] + a["more_fixes"]}
-    menu = [a["id"] for a in vis.values() if a["id"] not in fix_ids and a["kind"] != "refetch"]
-    return {
-        "host": {"id": h["id"], "name": host_name(h), "serial": h.get("hardware_serial") or "", "model": h.get("hardware_model") or "",
-                 "os": os_text(h), "platform": h.get("platform") or "", "online": h.get("status") == "online",
-                 "status": h.get("status") or "", "seen": ago(h.get("seen_time"), now), "team": fleet_name_of(h),
-                 "team_id": fleet_id_of(h), "user": _user(h, mapping)},
-        "fresh": ago(h.get("detail_updated_at"), now),
-        "tier": tier, "tier_name": TIER_NAMES[TIERS[tier]] if tier >= 0 else "No access",
-        "areas": areas, "issues": issues,
-        "suggested": suggested[:3] + [m for m in menu if m not in suggested][:max(0, 3 - len(suggested))],
-        "menu": menu, "refetch": REFETCH in vis,
-        "actions": {k: public(a) for k, a in vis.items()},
-    }
-
-
+# ============================================================================ one host
 def load_host(fleet: Fleet, host_id):
     h = (fleet.get(E.host(host_id), "Loading the host") or {}).get("host") or {}
     if not h.get("id"):
@@ -369,8 +315,3 @@ def summarize_rows(rows):
     if len(rows) > 6:
         out.append(["info", "and %d more rows" % (len(rows) - 6)])
     return out
-
-
-def _user(h, mapping):
-    """render.user_of for a host page plus its separately loaded device mapping."""
-    return render.user_of({"end_users": h.get("end_users"), "device_mapping": mapping or h.get("device_mapping")})

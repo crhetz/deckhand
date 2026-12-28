@@ -1,0 +1,16 @@
+{
+  "$comment": "deckhand --json data for kind logs (envelope: {deckhand: 1, kind, data})",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "kind",
+      "what",
+      "when",
+      "file",
+      "script",
+      "result"
+    ],
+    "properties": {}
+  }
+}

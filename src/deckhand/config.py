@@ -39,6 +39,7 @@ DEFAULTS = {
     "cache_dir": str(_root() / ".cache"),
     "logo": "none",           # deckhand dex header: "none" or the path to an image
     "support_file": str(_root() / "support.yml"),  # deckhand serve: the curated support list (YAML)
+    "serve_look": "classic",  # deckhand serve: the page to open: "classic", or the name of your team's page
     "questions_file": str(_root() / "questions.yml"),  # deckhand ask: your team's saved questions (YAML), added to the built-in ones
     "branch_prefix": "deckhand/",           # branches made by ship / push
     "check_script": "",       # repo-relative Python script run by preflight and check (e.g. ci/check.py)
@@ -70,6 +71,7 @@ class Config:
     cache_dir: str
     logo: str
     support_file: str
+    serve_look: str
     questions_file: str
     branch_prefix: str
     check_script: str

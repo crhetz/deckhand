@@ -1,0 +1,26 @@
+{
+  "$comment": "deckhand --json data for kind drift (envelope: {deckhand: 1, kind, data})",
+  "type": "object",
+  "required": [
+    "differences",
+    "not_compared"
+  ],
+  "properties": {
+    "differences": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "scope",
+          "kind",
+          "name",
+          "side"
+        ],
+        "properties": {}
+      }
+    },
+    "not_compared": {
+      "type": "array"
+    }
+  }
+}

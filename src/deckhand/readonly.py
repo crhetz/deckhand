@@ -1,16 +1,20 @@
-"""Is a script read-only? The one rule behind `run --list`'s Kind column and `run --yes`.
+"""Is a script read-only? The one rule behind `run --list`'s Kind column and whether `run` asks.
 
-A script counts as read-only only when BOTH hold:
-  1. a comment in it says so ("read-only" or "readonly"), and
-  2. its code (comments left out) uses none of the commands below that change a PC.
+A script counts as read-only only when ALL hold:
+  1. a comment in it says so ("read-only" or "readonly"),
+  2. its code (comments left out) uses none of the commands below that change a PC (the 2.6 text rules), and
+  3. everything it calls is on the allow-list (allowlist.py, data/readonly-allow.json). PowerShell is read
+     by PowerShell's own parser (psparse.py); with no PowerShell on this computer, step 3 is skipped for
+     .ps1 and check_full says so.
 
-It is a careful guess from the text, not proof: it reads the script, it does not run it. It errs
-towards "changes PC": a script that writes even a temp file is not read-only here. The reasons
-it gives name the line, so the author can see why.
+It reads the script; it never runs it. It errs towards "changes PC": a script that writes even a temp
+file is not read-only here. The reasons it gives name the line, so the author can see why.
 """
 from __future__ import annotations
 
 import re
+
+from . import allowlist, psparse
 
 # PowerShell verbs whose cmdlets change something, and the harmless cmdlets with those verbs.
 _PS_VERBS = ("Set|Remove|Clear|Rename|Move|Copy|Restart|Stop|Start|Install|Uninstall|Enable|Disable|Register|"
@@ -160,6 +164,31 @@ def _strip_strings(ln):
 
 def check(text, kind):
     """kind: "ps1" or "sh". Returns (read_only, reasons). reasons say why it is not read-only."""
+    ok, reasons, _ = check_full(text, kind)
+    return ok, reasons
+
+
+def check_full(text, kind):
+    """(read_only, reasons, how): how says what checked it, for the card, the log and lint."""
+    _, rules = _text_rules(text, kind)
+    if kind == "ps1":
+        try:
+            parsed = psparse.parse(text)
+        except RuntimeError as e:
+            return False, rules + [str(e) + "; not counted as read-only"], "PowerShell's parser (it failed)"
+        if parsed is None:
+            return not rules, rules, "the text rules only: no PowerShell on this computer to parse it (install pwsh for the full check)"
+        allow = allowlist.check_ps(parsed)
+        how = "PowerShell %s's parser, the allow-list and the text rules" % parsed.get("ps", "")
+    else:
+        allow = allowlist.check_sh(text)
+        how = "the shell reader, the allow-list and the text rules"
+    reasons = rules + [r for r in allow if not any(r == x or r.startswith(x + " ") for x in rules)]   # the same call, said once
+    return not reasons, reasons, how
+
+
+def _text_rules(text, kind):
+    """The 2.6 block-list: (passes, reasons)."""
     ps = kind == "ps1"
     comments, lines = (_split_ps if ps else _split_sh)(text)
     reasons = []

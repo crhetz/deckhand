@@ -1,7 +1,8 @@
 """deckhand 2.4.1: a RESULT: FAIL line fails the run whatever the exit code, csp never passes quietly,
 a clear word when the last word isn't a script, the 50-host cap before any look-up, cancel with no id."""
-import json
 import unittest
+
+from test_commands import jdata
 
 import test_commands as base
 import test_cancel as tcan
@@ -63,7 +64,7 @@ class CspTests(unittest.TestCase):
         self.assertNotIn("(no value)", out)
         rc, out, _ = self.deckhand("csp", "PC-0001", "./Device/Vendor/MSFT/Policy/Result/Update/AllowAutoUpdate", "--json")
         self.assertEqual(rc, 1)
-        self.assertIsNone(json.loads(out)["status"])
+        self.assertIsNone(jdata(out)["status"])
 
     def test_not_found_status_exits_1(self):
         raw = "<SyncML><SyncBody><Status><CmdID>2</CmdID><Cmd>Get</Cmd><Data>404</Data></Status></SyncBody></SyncML>"

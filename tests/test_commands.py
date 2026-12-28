@@ -7,11 +7,14 @@ import os
 import shutil
 import tempfile
 import unittest
+
+import schemacheck
 from pathlib import Path
 from unittest import mock
 
 from fakefleet import FakeFleet
 
+from deckhand.commands import base as base_cmds
 from deckhand import browser, cli
 from deckhand.commands import actions
 
@@ -27,6 +30,13 @@ MAC = dict(PC, id=8, display_name="MAC-0002", hostname="mac-0002", hardware_seri
 OFF = dict(PC, id=9, display_name="PC-0003", hostname="pc-0003", hardware_serial="SER789", status="offline")
 H = "/api/v1/fleet/hosts"
 SW = H + "/7/software?available_for_install=true&per_page=500"
+
+
+def jdata(out, kind=None):
+    """The data of deckhand's --json envelope ({"deckhand": 1, "kind": ..., "data": ...})."""
+    env = json.loads(out)
+    assert env["deckhand"] == 1 and (kind is None or env["kind"] == kind), env
+    return env["data"]
 
 
 def ident(h):
@@ -53,7 +63,14 @@ class CommandTests(unittest.TestCase):
                     "DECKHAND_CONFIG": str(self.tmp / "none.json"), "DECKHAND_CACHE_DIR": str(self.tmp / "cache"),
                     "DECKHAND_LOG_DIR": str(self.logs), "DECKHAND_DIAG_DIR": str(self.diag), "DECKHAND_BROWSER": "Microsoft Edge"})
         self.opened = []
+        orig_json = base_cmds.Base.out_json
+
+        def checked_json(app, data, raw=None, kind=None):   # every --json any test prints must match its schema
+            if not (getattr(app, "opts", None) or {}).get("--raw"):
+                schemacheck.check_envelope(json.dumps({"deckhand": 1, "kind": kind or app.cmd, "data": data}))
+            return orig_json(app, data, raw=raw, kind=kind)
         self.patches = [mock.patch.dict(os.environ, env, clear=True),
+                        mock.patch.object(base_cmds.Base, "out_json", checked_json),
                         mock.patch.object(actions.time, "sleep", lambda s: None),
                         mock.patch.object(browser, "open_url", lambda url, b: self.opened.append((url, b)))]
         for p in self.patches:
@@ -82,7 +99,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertIn("PC-0001", out)
         rc, out, _ = self.deckhand("host", "PC-0001", "--json")
-        self.assertEqual(json.loads(out)["host"]["hardware_serial"], "SER123")
+        self.assertEqual(jdata(out)["host"]["hardware_serial"], "SER123")
         for _, path, headers, _ in self.fake.requests:
             self.assertNotIn("tok", path)
             self.assertEqual(headers.get("Authorization"), "Bearer tok")
@@ -119,7 +136,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertIn("PC-0001", out)
         rc, out, _ = self.deckhand("hosts", "pc", "--status", "online", "--fleet", "Pilot", "--limit", "10", "--json")
-        self.assertEqual(json.loads(out)["hosts"][0]["id"], 7)
+        self.assertEqual(jdata(out)["hosts"][0]["id"], 7)
 
     def test_hosts_bad_options(self):
         self.assertEqual(self.deckhand("hosts", "--limit", "x")[0], 2)
@@ -147,7 +164,13 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertIn("PC-0001", out)
         rc, out, _ = self.deckhand("hosts", "--label", "TEST-DEVICES", "--json")
-        self.assertEqual(json.loads(out)["hosts"][0]["id"], 7)
+        self.assertEqual(jdata(out)["hosts"][0]["id"], 7)
+        rc, out, _ = self.deckhand("labels", "--json")
+        self.assertEqual(jdata(out, "labels")["labels"][0]["id"], 11)
+        rc, out, _ = self.deckhand("labels", "test-devices", "--json")
+        self.assertEqual(jdata(out, "label-hosts")["hosts"][0]["id"], 7)
+        rc, out, _ = self.deckhand("labels", "--raw")
+        self.assertEqual(json.loads(out)["labels"][0]["id"], 11)       # --raw: Fleet's own answer, no envelope
         rc, _, err = self.deckhand("labels", "devices")
         self.assertEqual(rc, 1)
         self.assertIn("matches more than one label (2)", err)
@@ -159,7 +182,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertIn("fix.ps1", out)
         rc, out, err = self.deckhand("scripts", "--host", "PC-0001", "--json")
-        self.assertEqual(json.loads(out)["scripts"][0]["name"], "fix.ps1")
+        self.assertEqual(jdata(out)["scripts"][0]["name"], "fix.ps1")
         self.assertEqual(self.deckhand("scripts", "--host", "PC-0001", "--fleet", "Pilot")[0], 2)
         rc, _, err = self.deckhand("scripts")
         self.assertEqual(rc, 2)
@@ -268,7 +291,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("Script exited with code 3", err)
         self.assertEqual(self.posts()[0][1], {"host_id": 7, "script_name": "fix.ps1", "fleet_id": 3})
-        self.assertFalse(self.logs.exists())
+        self.assertEqual([f.name for f in self.logs.glob("run-*")], [])   # --no-log: no output file (the audit line is still kept)
         self.fake.routes[("POST", "/api/v1/fleet/scripts/run/sync")] = (404, {"message": "not found"})
         rc, _, err = self.deckhand("run", "PC-0001", "--saved", "gone.ps1", answers=["y"])
         self.assertEqual(rc, 1)
@@ -306,7 +329,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertIn("Zoom Workplace", out)
         rc, out, _ = self.deckhand("install", "PC-0001", "--json")
-        self.assertEqual(len(json.loads(out)["software"]), 2)
+        self.assertEqual(len(jdata(out)["software"]), 2)
         rc, _, err = self.deckhand("install", "PC-0001")
         self.assertEqual(rc, 0)
         self.assertIn("Install one: deckhand install PC-0001", err)
@@ -373,11 +396,11 @@ class CommandTests(unittest.TestCase):
         rc, _, err = self.deckhand("run", "PC-0001", "fix.ps1", "--no-log", answers=["y"])   # exact library name wins over Invoke-Fix.ps1
         self.assertEqual(rc, 0, err)
         self.assertEqual(self.posts()[0][1], {"host_id": 7, "script_name": "fix.ps1", "fleet_id": 3})
-        self.assertFalse(self.logs.exists())
+        self.assertEqual([f.name for f in self.logs.glob("run-*")], [])   # --no-log: no output file (the audit line is still kept)
         rc, _, err = self.deckhand("diag", "PC-0001", "gone", "--no-log", answers=["y"])     # part of a library name, via diag
         self.assertEqual(rc, 0, err)
         self.assertEqual(self.posts()[1][1]["script_name"], "gone.ps1")
-        self.assertFalse(self.logs.exists())   # --no-log works the same for diag
+        self.assertEqual([f.name for f in self.logs.glob("run-*")], [])   # --no-log: no output file (the audit line is still kept)   # --no-log works the same for diag
 
     def test_run_pick_list_and_ambiguous(self):
         self.diags()

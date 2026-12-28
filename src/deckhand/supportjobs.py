@@ -1,25 +1,41 @@
 """The support desk's background runs (`deckhand serve`): each action on a PC runs in a thread so the
-page can show its steps while it waits. The desk's config, roles, search and glance are in support.py."""
+page can show its steps while it waits. The desk's config, roles, search and glance are in support.py.
+
+A run outlives the window: the server stays up while running() is not empty (serve.py), so a reinstall
+that removed an app always gets to ask for the install. One script or software run at a time per PC."""
 from __future__ import annotations
 
 import json
 import threading
 import time
 import uuid
-from datetime import datetime
-from pathlib import Path
 
 from . import endpoints as E
+from . import change
 from .api import Fleet, FleetError, fleet_id_of, fleet_name_of, host_name, renamed
 from .support import summarize_rows, summarize_script
 
 
-class Jobs:
-    """Runs actions in the background so the page can show progress. One dict per job."""
+def delays(first, cap, total):
+    """Seconds to wait between polls: starts at first, grows by half each time up to cap, and ends once
+    they add up to total. Counted, not clocked, so a support PC that slept does not use up the wait."""
+    d, spent = first, 0
+    while spent < total:
+        yield d
+        spent += max(d, 1)
+        d = min(d * 1.5, cap)
 
-    def __init__(self, fleet: Fleet, log_dir=None, sleep=time.sleep, poll_s=5, max_s=900):
+
+class Jobs:
+    """Runs actions in the background so the page can show progress. One dict per job.
+    warn(text) is told when the audit log can't be written."""
+
+    def __init__(self, fleet: Fleet, log_dir=None, sleep=time.sleep, poll_s=5, max_s=900, warn=None, script_max_s=600):
         self.fleet, self.log_dir, self.sleep, self.poll_s, self.max_s = fleet, log_dir, sleep, poll_s, max_s
+        self.script_max_s = script_max_s
+        self.warn = warn or (lambda text: None)
         self.jobs = {}
+        self.active = {}   # job id -> job, from start until its last log line is written
         self.lock = threading.Lock()
         self._queries = {}
 
@@ -36,11 +52,27 @@ class Jobs:
         with self.lock:
             j["steps"].append(text)
 
-    def start(self, action, h, who, wait=False):
-        j = {"id": uuid.uuid4().hex[:12], "action": action["id"], "title": action["title"], "host": host_name(h), "host_id": h["id"],
-             "state": "running", "steps": [], "lines": [], "raw": "", "via": "", "started": time.time(), "secs": 0}
+    def running(self):
+        """The runs still going, as [{"title", "host", "changes"}]."""
         with self.lock:
-            self.jobs[j["id"]] = j
+            return [{k: j[k] for k in ("title", "host", "changes")} for j in self.active.values()]
+
+    def active_ids(self):
+        with self.lock:
+            return set(self.active)
+
+    def start(self, action, h, who, wait=False, changes=False):
+        """changes: this run may change the PC. Raises FleetError (409) while another script or software
+        run is going on the same PC; reports and refetch may run alongside."""
+        j = {"id": uuid.uuid4().hex[:12], "action": action["id"], "title": action["title"], "host": host_name(h), "host_id": h["id"], "serial": h.get("hardware_serial") or "",
+             "state": "running", "steps": [], "lines": [], "raw": "", "via": "", "started": time.time(), "secs": 0,
+             "changes": changes, "alone": action["kind"] in ("script", "software"), "log_error": ""}
+        with self.lock:
+            other = next((x for x in self.active.values() if x["alone"] and x["host_id"] == j["host_id"]), None) if j["alone"] else None
+            if other:
+                raise FleetError("%s is still running on %s, so %s did not start." % (other["title"], j["host"], j["title"]),
+                                 ["Wait until it is done, then try again."], 409)
+            self.jobs[j["id"]] = self.active[j["id"]] = j
         t = threading.Thread(target=self._run, args=(j, action, h, who), daemon=True)
         t.start()
         if wait:
@@ -48,6 +80,15 @@ class Jobs:
         return j["id"]
 
     def _run(self, j, a, h, who):
+        try:
+            self._log(j, a, who, "started")
+            self._do(j, a, h)
+            self._log(j, a, who, j["state"])
+        finally:
+            with self.lock:
+                self.active.pop(j["id"], None)
+
+    def _do(self, j, a, h):
         try:
             getattr(self, "_do_" + a["kind"])(j, a, h)
             if j["state"] == "running":
@@ -57,19 +98,21 @@ class Jobs:
         except Exception as e:  # noqa: BLE001 - shown on the page, never swallowed
             self._set(j, state="failed", lines=[["bad", "deckhand hit an error: %s" % e]])
         self._set(j, secs=int(time.time() - j["started"]))
-        self._log(j, a, who)
 
-    def _log(self, j, a, who):
+    def _log(self, j, a, who, state):
+        """The same audit line as every command-line change (change.py), with via "serve": one when a run
+        starts and one when it ends, so a run cut short still leaves a trace."""
         if not self.log_dir:
             return
+        ch = change.Change(a["kind"], a["target"], a["title"], [{"id": j["host_id"], "name": j["host"], "serial": j["serial"]}], "", yes=not j["changes"])
+        ch.done({"id": j["host_id"]}, "started" if state == "started" else "%s in %ds" % (state, j["secs"]))
         try:
-            d = Path(self.log_dir)
-            d.mkdir(parents=True, exist_ok=True)
-            with open(d / ("support-%s.log" % datetime.now().strftime("%Y%m")), "a", encoding="utf-8") as f:
-                f.write(json.dumps({"at": datetime.now().isoformat(timespec="seconds"), "who": who, "host": j["host"], "host_id": j["host_id"],
-                                    "action": a["id"], "kind": a["kind"], "target": a["target"], "state": j["state"], "secs": j["secs"]}) + "\n")
-        except OSError:
-            pass
+            change.record(self.log_dir, change.entries(ch, who, 0, via="serve", extra={
+                "run": j["id"], "state": state, "item": a["id"], "kind": a["kind"], "secs": j["secs"]}))
+        except OSError as e:
+            if not j["log_error"]:   # once per run
+                self._set(j, log_error="The audit log could not be written: %s" % e)
+                self.warn("%s on %s: the audit log could not be written: %s" % (j["title"], j["host"], e))
 
     # --- kinds -------------------------------------------------------------------
     def _do_refetch(self, j, a, h):
@@ -79,20 +122,46 @@ class Jobs:
         self._set(j, lines=[["ok", msg]], via="Refetch")
 
     def _do_script(self, j, a, h):
-        self._step(j, "Running %s (Fleet waits up to 5 minutes)" % a["target"])
-        body = {"host_id": h["id"], "script_name": a["target"], "fleet_id": fleet_id_of(h)}
+        """Queues the script, then asks for its result, so no Fleet request is held open for minutes."""
+        name, target = host_name(h), a["target"]
+        if h.get("status") != "online":   # Fleet would queue it and run it whenever the PC is back
+            raise FleetError("%s is %s. Scripts only run while the PC is online." % (name, h.get("status") or "offline"))
+        self._step(j, "Running %s" % target)
+        body = {"host_id": h["id"], "script_name": target, "fleet_id": fleet_id_of(h)}
         try:
-            r = self.fleet.request("POST", E.SCRIPT_RUN_SYNC, "Running %s" % a["target"], body=body, timeout=330) or {}
+            r = self.fleet.post(E.SCRIPT_RUN, "Running %s" % target, body=body) or {}
         except FleetError as e:
             if e.status == 404:
-                raise FleetError("%s is not in %s's script library." % (a["target"], fleet_name_of(h)),
+                raise FleetError("%s is not in %s's script library." % (target, fleet_name_of(h)),
                                  ["Add it to that fleet in the gitops repo, or fix the name in the support file."], e.status) from e
             raise
-        out, code = r.get("output") or "", r.get("exit_code")
-        if r.get("host_timeout"):
-            self._set(j, state="failed", raw=out, via=a["target"], lines=[["warn", "The PC did not answer within 5 minutes. The script may still run; check the host's activity in Fleet."]])
+        if not r.get("execution_id"):
+            raise FleetError("Fleet took %s but gave no id to follow it by." % target, ["Check the host's activity in Fleet."])
+        self._set(j, via=target)
+        r = self._script_result(r["execution_id"], target)
+        if r is None:
+            self._set(j, state="failed", lines=[["warn", "No answer from the PC in %d minutes. The script is still queued and may run later." % (self.script_max_s // 60)],
+                                                ["info", "Stop it: deckhand cancel %s" % name]])
             return
-        self._set(j, raw=out, via=a["target"], lines=summarize_script(out, code), state="done" if code == 0 else "failed")
+        out, code = r.get("output") or "", r["exit_code"]
+        lines = summarize_script(out, code)
+        if code != 0 and r.get("message"):
+            lines.append(["info", r["message"]])
+        self._set(j, raw=out, lines=lines, state="done" if code == 0 else "failed")
+
+    def _script_result(self, execution_id, target):
+        """The result once the PC has answered, or None after script_max_s."""
+        for d in delays(min(self.poll_s, 2), 10, self.script_max_s):
+            self.sleep(d)
+            try:
+                r = self.fleet.get(E.script_result(execution_id), "Reading the result of %s" % target) or {}
+            except FleetError as e:
+                if e.status in (401, 403):
+                    raise
+                continue
+            if r.get("exit_code") is not None:
+                return r
+        return None
 
     def _query_id(self, name, team_id):
         key = (name, team_id)
@@ -113,7 +182,12 @@ class Jobs:
     def _do_report(self, j, a, h):
         qid = self._query_id(a["target"], fleet_id_of(h))
         self._step(j, "Asking the PC (live report)")
-        r = self.fleet.post(E.report_run(qid), "Running %s" % a["target"], body={"host_ids": [h["id"]]}, timeout=90) or {}
+        try:
+            r = self.fleet.post(E.report_run(qid), "Running %s" % a["target"], body={"host_ids": [h["id"]]}, timeout=90) or {}
+        except FleetError as e:
+            if e.status == 404:   # deleted or replaced in Fleet since: look the name up again next time
+                self._queries.pop((a["target"], fleet_id_of(h)), None)
+            raise
         res = (r.get("results") or [{}])[0] if r.get("results") else {}
         if res.get("error"):
             self._set(j, state="failed", via="Report: " + a["target"], lines=[["bad", "The PC answered with an error: %s" % res["error"]]])
@@ -142,14 +216,36 @@ class Jobs:
 
     def _wait(self, j, path, tid, done, label):
         """Polls the host's software list until the title's status is in `done`.
-        Returns (True, status) or (False, None) after max_s."""
-        t0 = time.time()
-        while time.time() - t0 < self.max_s:
-            self.sleep(self.poll_s)
-            for x in (self.fleet.get(path, label) or {}).get("software") or []:
+        Returns (True, status) or (False, None) after max_s. One failed read is not the end: the next poll asks again."""
+        for d in delays(self.poll_s, 30, self.max_s):
+            self.sleep(d)
+            try:
+                rows = (self.fleet.get(path, label) or {}).get("software") or []
+            except FleetError as e:
+                if e.status in (401, 403):
+                    raise   # asking again won't help
+                continue
+            for x in rows:
                 if x.get("id") == tid and x.get("status") in done:
                     return True, x.get("status")
         return False, None
+
+    def _install_after_removal(self, h, path, tid, name):
+        """The app is off the PC now, so one failed request must not be the end: up to 3 tries."""
+        for _ in range(3):
+            try:
+                return self.fleet.post(E.host_software_install(h["id"], tid), "Installing %s" % name)
+            except FleetError as e:
+                err = e
+            self.sleep(self.poll_s)
+            try:   # the request may have arrived although its answer did not
+                rows = (self.fleet.get(path, "Checking the install") or {}).get("software") or []
+                if any(x.get("id") == tid and x.get("status") in ("pending_install", "installed") for x in rows):
+                    return None
+            except FleetError:
+                pass   # the next try, or the error below, says it
+        raise FleetError("%s was removed from %s, but the install could not be asked for. The PC does not have %s now."
+                         % (name, host_name(h), name), ["Install it from this desk or from Fleet.", str(err)] + err.hints, err.status)
 
     def _do_software(self, j, a, h):
         if h.get("status") != "online":
@@ -158,14 +254,23 @@ class Jobs:
         tid, name = t["id"], t.get("display_name") or t.get("name") or a["target"]
         if a["do"] == "reinstall" and t.get("status") == "installed":
             self._step(j, "Removing %s" % name)
-            self.fleet.post(E.host_software_uninstall(h["id"], tid), "Removing %s" % name)
+            try:
+                self.fleet.post(E.host_software_uninstall(h["id"], tid), "Removing %s" % name)
+            except FleetError as e:
+                if e.status and e.status < 500:
+                    raise   # Fleet said no: nothing was removed
+                self._step(j, "Fleet's answer got lost; checking whether the removal started")
             ok, st = self._wait(j, path, tid, {None, "failed_uninstall"}, "Checking the removal")
             if not ok:
-                raise FleetError("Removing %s did not finish in %d minutes. Nothing was reinstalled." % (name, self.max_s // 60))
+                raise FleetError("Removing %s did not finish in %d minutes. Nothing was reinstalled." % (name, self.max_s // 60),
+                                 ["Fleet may still remove it later. Check the host in Fleet; if %s is gone, install it." % name])
             if st == "failed_uninstall":
                 raise FleetError("Removing %s failed. Nothing was reinstalled." % name, ["See the host's activity in Fleet for the uninstall output."])
-        self._step(j, "Installing %s" % name)
-        self.fleet.post(E.host_software_install(h["id"], tid), "Installing %s" % name)
+            self._step(j, "Installing %s" % name)
+            self._install_after_removal(h, path, tid, name)
+        else:
+            self._step(j, "Installing %s" % name)
+            self.fleet.post(E.host_software_install(h["id"], tid), "Installing %s" % name)
         _, st = self._wait(j, path, tid, {"installed", "failed_install"}, "Checking the install")
         if st == "installed":
             self._set(j, via="Package: " + name, lines=[["ok", "%s installed" % name], ["info", "Refresh in a minute to see the area update."]])

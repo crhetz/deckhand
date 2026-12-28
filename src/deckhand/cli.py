@@ -22,6 +22,7 @@ from .commands.base import Base
 from .commands.cancel import CancelCommands
 from .commands.desk import DeskCommands
 from .commands.fleetrepo import FleetRepoCommands
+from .commands.changes import ChangeCommands
 from .commands.lintcmd import LintCommands
 from .commands.logs import LogCommands
 from .commands.fx import FxCommands
@@ -35,7 +36,7 @@ from .ui import UI, Abort
 __all__ = ["App", "main", "COMMANDS", "ALIASES"]
 
 
-class App(HostCommands, RunCommands, LintCommands, LogCommands, ActionCommands, CancelCommands, DeskCommands, QuestionCommands, LookupCommands, RepoCommands, FleetRepoCommands, FxCommands, AdminCommands, Base):
+class App(ChangeCommands, HostCommands, RunCommands, LintCommands, LogCommands, ActionCommands, CancelCommands, DeskCommands, QuestionCommands, LookupCommands, RepoCommands, FleetRepoCommands, FxCommands, AdminCommands, Base):
     """One deckhand run: settings, terminal, Fleet connection, and every c_<command>."""
 
 

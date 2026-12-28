@@ -18,6 +18,8 @@ refetch: it-support             # who gets the Refresh button (help-desk | it-su
 #   label:  the host is in this Fleet label
 #   policy: the host fails this Fleet policy
 # builtin areas read the host's own details: disk | uptime | user | encryption
+# aliases: more words a page's search can find it by, on an area or an action
+# page: ./folder (top level) adds your team's own page; see the README
 areas:
   - id: user
     name: Sign-in
@@ -29,6 +31,7 @@ areas:
     name: Network
     icon: net
     ok: Connected
+    aliases: [wifi, remote access]
     problems:
       - label: "VPN - Not installed"
         say: VPN client is not installed

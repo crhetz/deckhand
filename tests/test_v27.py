@@ -2,6 +2,8 @@
 run --wait-busy, logs, the -v call summary, the tidy_layout setting and FakeFleet's headers."""
 import json
 import unittest
+
+from test_commands import jdata
 import urllib.request
 from pathlib import Path
 
@@ -92,7 +94,7 @@ class LintCommandTests(unittest.TestCase):
         f.write_text(big_diag(), encoding="utf-8")
         rc, out, _ = self.deckhand("lint", str(f), "--json")
         self.assertEqual(rc, 1)
-        self.assertFalse(json.loads(out)["ok"])
+        self.assertFalse(jdata(out, "lint")[0]["ok"])
 
     def test_split_writes_parts_and_never_overwrites(self):
         f = self.tmp / "Get-AcmeBigDiag.ps1"
@@ -244,7 +246,7 @@ class LogsAndVerboseTests(unittest.TestCase):
         (self.logs / "move-PC-0003-20261219-080000.txt").write_text("# move\n", encoding="utf-8")
         (self.logs / "notes.txt").write_text("not a log", encoding="utf-8")
         rc, out, _ = self.deckhand("logs", "--json")
-        rows = json.loads(out)
+        rows = jdata(out)
         self.assertEqual([r["kind"] for r in rows], ["move", "run"])
         self.assertEqual(rows[1]["result"], "PASS  3 pass")
         rc, out, _ = self.deckhand("logs", "PC-0001", "--last")
