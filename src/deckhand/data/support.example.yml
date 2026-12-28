@@ -17,9 +17,26 @@ refetch: it-support             # who gets the Refresh button (help-desk | it-su
 # An area is healthy unless one of its problems matches (first match wins):
 #   label:  the host is in this Fleet label
 #   policy: the host fails this Fleet policy
+# level: bad | warn | info (info is worth knowing, not a problem)
+# check: what the problem's check is called when it is shown as Yes or No, like "Installed". List problems
+#        from the most basic up: checks after the first problem show as "Not checked".
+# healthy: (on an area) the Fleet label that says all is well. Without a problem and without this label
+#        the area says "Not confirmed", not OK.
 # builtin areas read the host's own details: disk | uptime | user | encryption
 # aliases: more words a page's search can find it by, on an area or an action
 # page: ./folder (top level) adds your team's own page; see the README
+# Policies on the About part, by name (* is any text; the first group that fits wins). count: false shows a
+# group without marking the PC. What fits no group shows under "Other" and is not counted.
+# Without policy_groups every failing policy counts.
+policy_groups:
+  Security: ["Security - *", "EDR *"]
+  Compliance: ["Compliance - *"]
+  Default apps: {match: ["Default App - *"], count: false}
+
+# One line for when every area it names needs a look at the same time.
+# hints:
+#   - {areas: [network, uptime], say: "A restart often clears both."}
+
 areas:
   - id: user
     name: Sign-in
@@ -31,13 +48,16 @@ areas:
     name: Network
     icon: net
     ok: Connected
+    healthy: "VPN - Healthy"
     aliases: [wifi, remote access]
     problems:
       - label: "VPN - Not installed"
+        check: Installed
         say: VPN client is not installed
         level: bad
         fix: [vpn-install]
       - label: "VPN - Tunnel down"
+        check: Tunnel up
         say: VPN tunnel is down
         detail: The client runs but the tunnel is not up.
         level: bad

@@ -1,5 +1,23 @@
 # Changelog
 
+## 3.4.0 (2026-12-28)
+3.3.0 was never released; what it had is in here.
+
+### serve: more for a team's own page
+- `policy_groups:` in the support file sorts Fleet's policies by name (`Security: ["Security - *"]`). With `count: false` a group is shown but doesn't mark the PC. What fits no group is "Other" and doesn't mark it either. Without `policy_groups` every failing policy counts, as before.
+- `hints:` is one line for when every area it names needs a look at the same time.
+- A PC that enrolled but never sent its details is "Not confirmed" in every part. Before, some parts said OK and others asked for a look. The classic page says so too.
+- The view of a PC also has the plain numbers and limits behind disk and uptime, the policies by group, the installed apps with versions, and when the PC was last seen, updated and enrolled. A run has the time of each step and the steps still to come.
+- The uptime note is red from `bad_days` on. Times are written out: "2 minutes ago", "restart due at 14".
+
+### serve: OK only when Fleet says so
+- `healthy:` on an area names the Fleet label that says all is well. Without a problem and without that label the area says "Not confirmed" instead of OK, for example on a device the checks never ran on.
+- `check:` on a problem names its check, so the facts read "Installed: Yes" and "Running: No" instead of "VPN is not running: No". Checks after the first problem say "Not checked". A label problem without `check:` says "Found" or "Not found".
+- `level: info` on a problem is for something worth knowing that is not a fault, like nobody being signed in.
+- A new state, `none`, means that Fleet does not say. A PC without a known user has it too. About is marked when a policy fails.
+- `serve --check --live` looks up `healthy:` labels.
+- Search answers include the model and when the PC was last seen, for a team's own page.
+
 ## 3.2.0 (2026-12-28)
 The first release after 2.7.0. 2.7.1, 3.0.0 and 3.1.0 were never released; what they had for this repo is in here. Three things change shape; they are marked **changed**.
 

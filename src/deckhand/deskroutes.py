@@ -53,7 +53,8 @@ def me(desk, rq):
 
 
 def search(desk, rq):
-    return {"hosts": support.search(desk.fleet, desk.sup, rq.query.get("q", ""))}
+    hosts = support.search(desk.fleet, desk.sup, rq.query.get("q", ""))
+    return {"hosts": [dict(h, seen=words.fill(glance.ago(h["seen"]))) for h in hosts]}
 
 
 def host(desk, rq):

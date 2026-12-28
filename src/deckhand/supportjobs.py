@@ -42,15 +42,18 @@ class Jobs:
     def get(self, jid):
         with self.lock:
             j = self.jobs.get(jid)
-            return dict(j, steps=list(j["steps"]), lines=list(j["lines"])) if j else None
+            return dict(j, steps=list(j["steps"]), at=list(j["at"]), next=list(j["next"]), lines=list(j["lines"])) if j else None
 
     def _set(self, j, **kw):
         with self.lock:
             j.update(kw)
 
-    def _step(self, j, text):
+    def _step(self, j, text, then=()):
+        """What the run does now, since when, and what is known to come after it."""
         with self.lock:
             j["steps"].append(text)
+            j["at"].append(time.time())
+            j["next"] = list(then)
 
     def running(self):
         """The runs still going, as [{"title", "host", "changes"}]."""
@@ -65,7 +68,7 @@ class Jobs:
         """changes: this run may change the PC. Raises FleetError (409) while another script or software
         run is going on the same PC; reports and refetch may run alongside."""
         j = {"id": uuid.uuid4().hex[:12], "action": action["id"], "title": action["title"], "host": host_name(h), "host_id": h["id"], "serial": h.get("hardware_serial") or "",
-             "state": "running", "steps": [], "lines": [], "raw": "", "via": "", "started": time.time(), "secs": 0,
+             "state": "running", "steps": [], "at": [], "next": [], "lines": [], "raw": "", "via": "", "started": time.time(), "secs": 0,
              "changes": changes, "alone": action["kind"] in ("script", "software"), "log_error": ""}
         with self.lock:
             other = next((x for x in self.active.values() if x["alone"] and x["host_id"] == j["host_id"]), None) if j["alone"] else None
@@ -253,13 +256,13 @@ class Jobs:
         path, t = self._title(h, a["target"])
         tid, name = t["id"], t.get("display_name") or t.get("name") or a["target"]
         if a["do"] == "reinstall" and t.get("status") == "installed":
-            self._step(j, "Removing %s" % name)
+            self._step(j, "Removing %s" % name, ["Installing %s" % name])
             try:
                 self.fleet.post(E.host_software_uninstall(h["id"], tid), "Removing %s" % name)
             except FleetError as e:
                 if e.status and e.status < 500:
                     raise   # Fleet said no: nothing was removed
-                self._step(j, "Fleet's answer got lost; checking whether the removal started")
+                self._step(j, "Fleet's answer got lost; checking whether the removal started", ["Installing %s" % name])
             ok, st = self._wait(j, path, tid, {None, "failed_uninstall"}, "Checking the removal")
             if not ok:
                 raise FleetError("Removing %s did not finish in %d minutes. Nothing was reinstalled." % (name, self.max_s // 60),

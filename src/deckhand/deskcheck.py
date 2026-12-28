@@ -62,7 +62,10 @@ def live(fleet: Fleet, sup):
         elif set(lacks[a["id"]]) - set(none):
             out.append(("warn", what, "is not in: %s" % ", ".join(n for n in lacks[a["id"]] if n not in none)))
     labels = {x.get("name") for x in (fleet.get(E.LABELS, "Listing labels") or {}).get("labels") or []} if any(
-        pr["label"] for _, pr in problems) else set()
+        pr["label"] for _, pr in problems) or any(ar["healthy"] for ar in sup["areas"]) else set()
+    for ar in sup["areas"]:
+        if ar["healthy"] and ar["healthy"] not in labels:
+            out.append(("bad", "%s: label %s" % (ar["name"], ar["healthy"]), "does not exist, so the area never shows \"%s\"" % ar["ok"]))
     for area, pr in problems:
         kind = "policy" if pr["policy"] else "label"
         if pr[kind] not in (policies if pr["policy"] else labels):

@@ -18,6 +18,7 @@ Action kinds:
   software: install or reinstall a package the host can install (always asks first)
   refetch:  built in; ask the host for fresh details now
 `aliases:` on an area or an action adds words a page's search can find it by.
+`policy_groups:` sorts the policies on the About part; `hints:` adds a line when several areas need a look together.
 `page:` names the folder of a team's own page, next to this file (desklook.py).
 Anything listed under `never:` is refused at load time, even if someone adds it above.
 """
@@ -37,7 +38,7 @@ TIER_NAMES = {"help-desk": "Help Desk", "it-support": "IT Support", "engineer": 
 ROLE_TIER = {"observer": 0, "observer_plus": 1, "technician": 2, "maintainer": 2, "admin": 2}
 ICONS = {"user", "disk", "clock", "net", "drive", "bolt", "pulse", "shield", "list", "refresh", "tray", "power", "lock", "box"}
 BUILTINS = {"disk", "uptime", "user", "encryption"}
-LEVELS = {"warn", "bad"}
+LEVELS = {"info", "warn", "bad"}
 REFETCH = "refetch"
 
 
@@ -58,6 +59,41 @@ def _list(v, where):
     return v
 
 
+def _policy_groups(v):
+    """[{name, match: [patterns], count}] from `Name: [patterns]` or `Name: {match: [patterns], count: false}`."""
+    if v is None:
+        return []
+    if not isinstance(v, dict):
+        raise SupportError("policy_groups must be group names, each with its policy name patterns.")
+    out = []
+    for name, g in v.items():
+        where = "policy group '%s'" % name
+        d = g if isinstance(g, dict) else {"match": g}
+        if set(d) - {"match", "count"} or not isinstance(d.get("count", True), bool):
+            raise SupportError("%s may only hold match: (name patterns) and count: (true or false)." % where)
+        match = _list(d.get("match"), where + " match")
+        if not match:
+            raise SupportError("%s needs at least one name pattern, like \"Security - *\"." % where)
+        out.append({"name": str(name), "match": match, "count": d.get("count", True)})
+    return out
+
+
+def _hints(v, areas):
+    """[{areas: [ids], say}]: a line for when every one of these areas needs a look."""
+    if v is not None and not isinstance(v, list):
+        raise SupportError("hints must be a list, each with areas: and say:.")
+    out = []
+    for n, x in enumerate(v or [], 1):
+        if not isinstance(x, dict) or set(x) != {"areas", "say"} or not isinstance(x["say"], str) or not _list(x["areas"], "hint #%d areas" % n):
+            raise SupportError("hint #%d needs areas: (a list of area ids) and say: (one sentence)." % n)
+        ids = _list(x["areas"], "hint #%d areas" % n)
+        lost = [i for i in ids if i not in areas]
+        if lost:
+            raise SupportError("hint #%d names area '%s', which is not under areas:." % (n, lost[0]))
+        out.append({"areas": ids, "say": x["say"]})
+    return out
+
+
 def load(path) -> dict:
     """Reads and checks the support file. Any mistake is an error naming the line's item."""
     p = Path(path)
@@ -71,7 +107,7 @@ def load(path) -> dict:
         raise SupportError("%s is not valid YAML: %s" % (p, e)) from e
     if not isinstance(data, dict):
         raise SupportError("%s must hold areas: and actions:." % p)
-    unknown = sorted(set(data) - {"title", "email_domain", "refetch", "areas", "actions", "never", "page"})
+    unknown = sorted(set(data) - {"title", "email_domain", "refetch", "areas", "actions", "never", "page", "policy_groups", "hints"})
     if unknown:
         raise SupportError("%s has unknown key(s): %s" % (p, ", ".join(unknown)))
     page = data.get("page") or ""
@@ -128,7 +164,7 @@ def load(path) -> dict:
         if ar["id"] in seen:
             raise SupportError("%s is listed twice." % where)
         seen.add(ar["id"])
-        bad = sorted(set(ar) - {"id", "name", "icon", "ok", "builtin", "problems", "checks", "fix", "warn_below", "bad_below", "warn_days", "bad_days", "aliases"})
+        bad = sorted(set(ar) - {"id", "name", "icon", "ok", "builtin", "problems", "checks", "fix", "warn_below", "bad_below", "warn_days", "bad_days", "aliases", "healthy"})
         if bad:
             raise SupportError("%s has unknown key(s): %s" % (where, ", ".join(bad)))
         if ar.get("builtin") and ar["builtin"] not in BUILTINS:
@@ -142,23 +178,27 @@ def load(path) -> dict:
             if not isinstance(pr, dict) or bool(pr.get("label")) == bool(pr.get("policy")) or not pr.get("say"):
                 raise SupportError("%s needs say: and exactly one of label: or policy:." % pw)
             if pr.get("level", "bad") not in LEVELS:
-                raise SupportError("%s: level must be warn or bad." % pw)
+                raise SupportError("%s: level must be info, warn or bad." % pw)
             problems.append({"label": pr.get("label"), "policy": pr.get("policy"), "say": str(pr["say"]),
-                             "detail": str(pr.get("detail") or ""), "level": pr.get("level", "bad"),
+                             "detail": str(pr.get("detail") or ""), "level": pr.get("level", "bad"), "check": str(pr.get("check") or ""),
                              "fix": _list(pr.get("fix"), pw + " fix")})
         checks, fix = _list(ar.get("checks"), where + " checks"), _list(ar.get("fix"), where + " fix")
         for ref in checks + fix + [f for pr in problems for f in pr["fix"]]:
             if ref not in actions and ref != REFETCH:
                 raise SupportError("%s uses action '%s', which is not under actions:." % (where, ref))
+        healthy = ar.get("healthy") or ""
+        if not isinstance(healthy, str) or (healthy and (ar.get("builtin") or not problems)):
+            raise SupportError("%s: healthy must be one Fleet label, on an area with problems and no builtin." % where)
         areas.append({"id": str(ar["id"]), "name": str(ar["name"]), "icon": icon, "ok": str(ar.get("ok") or "OK"),
-                      "builtin": ar.get("builtin"), "problems": problems, "checks": checks, "fix": fix,
+                      "builtin": ar.get("builtin"), "problems": problems, "healthy": healthy, "checks": checks, "fix": fix,
                       "aliases": _list(ar.get("aliases"), where + " aliases"),
                       "warn_below": float(ar.get("warn_below", 20)), "bad_below": float(ar.get("bad_below", 10)),
                       "warn_days": float(ar.get("warn_days", 14)), "bad_days": float(ar.get("bad_days", 30))})
     if not areas:
         raise SupportError("%s has no areas:. Add at least one." % p)
     return {"path": str(p), "page": str(p.parent / Path(page).expanduser()) if page else "", "title": str(data.get("title") or "Support Desk"), "email_domain": str(data.get("email_domain") or ""),
-            "refetch": refetch_who, "areas": areas, "actions": actions}
+            "refetch": refetch_who, "areas": areas, "actions": actions,
+            "policy_groups": _policy_groups(data.get("policy_groups")), "hints": _hints(data.get("hints"), {ar["id"] for ar in areas})}
 
 
 EXAMPLE = Path(__file__).resolve().parent / "data" / "support.example.yml"
@@ -265,7 +305,7 @@ def search(fleet: Fleet, sup, q):
         hosts = (fleet.get(E.hosts(12, query=q + "@" + sup["email_domain"]), "Searching hosts") or {}).get("hosts") or []
     return [{"id": h["id"], "name": host_name(h), "serial": h.get("hardware_serial") or "", "user": user_email(h),
              "online": h.get("status") == "online", "status": h.get("status") or "", "team": fleet_name_of(h),
-             "platform": h.get("platform") or ""} for h in hosts]
+             "platform": h.get("platform") or "", "model": h.get("hardware_model") or "", "seen": h.get("seen_time") or ""} for h in hosts]
 
 
 def user_email(h):

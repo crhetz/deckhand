@@ -481,6 +481,11 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(asked, ["Reinstall VPN"])
             self.assertEqual(len(n) == 1, answer == "stop")
 
+    def test_a_run_says_when_and_what_comes_next(self):
+        j = self.wait_job(self.call("/api/run", {"host_id": 7, "action": "vpn-reinstall", "confirmed": True})[1]["job"])
+        self.assertEqual((j["state"], len(j["at"]), j["next"]), ("done", len(j["steps"]), []))
+        self.assertEqual(j["at"], sorted(j["at"]))
+
     def test_second_change_on_a_pc_is_refused(self):
         ev = self.gate()
         jid = self.reinstall()
@@ -613,7 +618,7 @@ class GlanceFactsTests(unittest.TestCase):
         self.assertEqual({a[k] for k in ("Serial number", "Model", "IP address", "Memory", "Build")}, {"not reported to Fleet"})
         self.assertNotIn("Battery health", a)
         self.assertNotIn("Apps installed", a)
-        self.assertEqual([(x["k"], x["v"]) for x in g["line"]], [("online", "Offline, seen never")])
+        self.assertEqual([(x["k"], x["v"]) for x in g["line"]], [("online", "Offline, last seen never"), ("model", "Model not reported"), ("uptime", "No uptime from Fleet yet")])
 
     def test_device_line(self):
         g = self.view(self.FULL, SUP + "\n")
@@ -621,14 +626,100 @@ class GlanceFactsTests(unittest.TestCase):
         self.assertEqual((up["v"], up["note"], up["s"]), ("Up 20 days", "", "ok"))   # no uptime area, so no limit to name
         g = self.view(self.FULL, SUP.replace("actions:\n", "  - {id: uptime, name: Uptime, icon: clock, builtin: uptime}\nactions:\n", 1))
         up = g["line"][-1]
-        self.assertEqual((up["s"], up["note"][:5], round(up["ring"], 2)), ("warn", "aim: ", 0.67))
+        self.assertEqual((up["s"], up["note"][:11], round(up["ring"], 2)), ("warn", "restart due", 0.67))
 
     def test_the_fact_behind_a_problem_is_marked(self):
         g = self.view(self.FULL)
         net, disk = g["areas"][1], g["areas"][2]
-        self.assertEqual(net["facts"][0], ["VPN tunnel is down", "Yes", {"s": "bad"}])
+        self.assertEqual(net["facts"][0], ["VPN tunnel is down", "Found", {"s": "bad"}])
         self.assertEqual(disk["facts"][0][2], {"s": "bad"})
         self.assertEqual(len(disk["facts"][1]), 2)
+
+    LADDER = SUP.replace("    ok: Connected\n", """    ok: Connected
+    healthy: VPN - Healthy
+    problems:
+      - {label: VPN - Not installed, check: Installed, say: VPN is not installed}
+      - {label: VPN - Not running, check: Running, say: VPN is not running}
+      - {label: VPN - No user, check: Someone is signed in, say: Nobody is signed in, level: info}
+      - {label: VPN - Tunnel down, check: Tunnel up, say: VPN tunnel is down}
+  - id: old
+    name: Old
+""", 1)
+
+    def ladder(self, *labels):
+        a = self.view(dict(self.FULL, labels=[{"name": n} for n in labels]), self.LADDER)
+        return a["areas"][1], [(f[1], f[2]["s"]) for f in a["areas"][1]["facts"]], [i["area"] for i in a["issues"]]
+
+    def test_named_checks_read_as_yes_and_no(self):
+        yes, dunno = ("Yes", "ok"), ("Not checked", "none")
+        net, facts, issues = self.ladder("VPN - Healthy")
+        self.assertEqual((net["s"], net["val"], net["ln"], facts), ("ok", "Connected", "All 4 checks passed", [yes] * 4))
+        self.assertEqual([f[0] for f in net["facts"]], ["Installed", "Running", "Someone is signed in", "Tunnel up"])
+        net, facts, issues = self.ladder("VPN - Not running")
+        self.assertEqual((net["s"], facts), ("bad", [yes, ("No", "bad"), dunno, dunno]))   # not reached is never a Yes
+        self.assertIn("network", issues)
+
+    def test_no_problem_is_not_the_same_as_healthy(self):
+        net, facts, issues = self.ladder()   # a device the labels never ran on
+        self.assertEqual((net["s"], net["val"], facts), ("none", "Not confirmed", [("Not checked", "none")] * 4))
+        self.assertNotIn("network", issues)
+        net, facts, issues = self.ladder("VPN - No user")
+        self.assertEqual((net["s"], net["val"], facts[2:]), ("none", "Nobody is signed in", [("No", "none"), ("Not checked", "none")]))
+        self.assertNotIn("network", issues)
+
+    def test_about_marks_failing_policies(self):
+        def about(**k):
+            p = self.view(dict(self.FULL, **k))["extra"][-1]
+            return p["s"], next(f[1:] for f in p["facts"] if f[0] == "Failing policies")
+        self.assertEqual(about(), ("warn", ["A, B, C and 2 more", {"s": "warn"}]))
+        self.assertEqual(about(policies=[{"name": "A", "response": "pass"}]), ("ok", ["none", {"s": "ok"}]))
+        self.assertEqual(about(policies=[{"name": "A", "response": ""}])[0], "none")
+        self.assertEqual(about(policies=None), ("none", ["not reported to Fleet", {"s": "none"}]))
+
+    GROUPS = SUP + 'policy_groups:\n  Security: ["Security - *"]\n  Apps: {match: ["App - *"], count: false}\n'
+
+    def test_policy_groups(self):
+        def about(text, **answers):
+            p = self.view(dict(self.FULL, policies=[{"name": n.replace("_", " - "), "response": r} for n, r in answers.items()]), text)["extra"][-1]
+            return p["s"], p["policies"]["failing"], [(g["name"], g["count"], g["total"], g["fail"]) for g in p["policies"]["groups"]]
+        self.assertEqual(about(self.GROUPS, Security_A="fail", App_B="fail", C="fail", Security_D="pass"),
+                         ("warn", 3, [("Security", True, 2, ["Security - A"]), ("Apps", False, 1, ["App - B"]), ("Other", False, 1, ["C"])]))
+        self.assertEqual(about(self.GROUPS, Security_A="pass", App_B="fail", C="fail")[0], "ok")   # shown, not counted
+        self.assertEqual(about(SUP, C="fail"), ("warn", 1, [("Policies", True, 1, ["C"])]))   # no groups: every one counts
+        self.assertEqual(self.about(self.view(dict(self.FULL, policies=[{"name": n, "response": "fail"} for n in ("App - B", "Security - Z")]), self.GROUPS))["Failing policies"], "Security - Z, App - B")
+        self.assertIsNone(self.view(dict(self.FULL, policies=None))["extra"][-1]["policies"])
+
+    def test_hints_need_every_area(self):
+        text = SUP + 'hints:\n  - {areas: [network, disk], say: "Start with the tunnel."}\n'
+        low = dict(self.FULL, percent_disk_space_available=5)
+        self.assertEqual(self.view(low, text)["hints"], ["Start with the tunnel."])
+        self.assertEqual(self.view(dict(low, labels=[]), text)["hints"], [])
+
+    def test_group_and_hint_mistakes(self):
+        for more in ("policy_groups: [a]\n", "policy_groups:\n  A: {match: [1]}\n", "policy_groups:\n  A: {match: [x], counts: false}\n",
+                     "hints:\n  - {areas: [nope], say: x}\n", "hints:\n  - {areas: [disk]}\n"):
+            with self.assertRaises(support.SupportError, msg=more):
+                self.view(self.FULL, SUP + more)
+
+    def test_numbers_for_a_picture(self):
+        g = self.view(self.FULL, SUP.replace("actions:\n", "  - {id: uptime, name: Uptime, icon: clock, builtin: uptime}\nactions:\n", 1))
+        num = {a["id"]: a["num"] for a in g["areas"]}
+        self.assertEqual((num["disk"]["kind"], num["disk"]["warn"], num["disk"]["bad"]), ("disk", 20, 10))
+        self.assertEqual((int(num["uptime"]["days"]), num["uptime"]["warn"], num["uptime"]["bad"], num["network"]), (20, 14, 30, None))
+        old = self.view(dict(self.FULL, uptime=31 * 86400 * 10**9), SUP.replace("actions:\n", "  - {id: uptime, name: Uptime, icon: clock, builtin: uptime}\nactions:\n", 1))
+        self.assertEqual(old["line"][-1]["s"], "bad")
+
+    def test_nothing_is_fine_before_the_first_details(self):
+        g = self.view(dict(self.FULL, detail_updated_at="2000-01-01T00:00:00Z", labels=[], status="online"))
+        self.assertFalse(g["host"]["confirmed"])
+        self.assertEqual({p["s"] for p in g["areas"] + g["extra"]}, {"none"})
+        self.assertEqual((g["issues"], g["line"][0]["s"], g["line"][0]["v"]), ([], "none", "Not confirmed"))
+
+    def test_healthy_and_level_mistakes(self):
+        for a, b in (("healthy: VPN - Healthy", "healthy: [a]"), ("level: info", "level: fine"), ("    builtin: user\n", "    builtin: user\n    healthy: X\n")):
+            self.assertIn(a, self.LADDER)
+            with self.assertRaises(support.SupportError, msg=b):
+                self.view(self.FULL, self.LADDER.replace(a, b, 1))
 
     def test_person_part_only_when_no_area_shows_the_user(self):
         self.assertEqual([p["id"] for p in self.view(self.FULL)["extra"]], ["about"])
