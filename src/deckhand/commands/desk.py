@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import sys
 import threading
+from pathlib import Path
 
-from .. import browser, desklook, support
+from .. import appwindow, browser, desklook, support
 from ..ui import is_terminal
 
 
@@ -47,14 +48,24 @@ class DeskCommands:
         if tier < 0:
             u.die("Your Fleet user has no observer, technician or admin role, so the support desk has nothing to show.",
                   "Ask a Fleet admin for a role on the fleets you support.")
+        app = look.app and open_it
         try:
-            srv = serve.Server(desk, port)
+            try:
+                srv = serve.Server(desk, port or (appwindow.PORT if app else 0))
+            except OSError as e:
+                if port or not app:
+                    raise
+                u.warn("Port %d is taken (%s), maybe by a support desk that is already open. This one opens in the plain window." % (appwindow.PORT, e))
+                app, srv = False, serve.Server(desk, 0)
         except OSError as e:
-            u.die("Could not start on port %s: %s" % (port or "auto", e), "Try another: deckhand serve --port 8731")
+            u.die("Could not start on port %s: %s" % (port or "auto", e), "Try another: deckhand serve --port 8732")
         u.ok("Support desk on %s %s(%s, %s list)%s" % ("http://127.0.0.1:%d" % srv.port, u.D,
                                                         support.TIER_NAMES[support.TIERS[tier]], len(support.visible(sup, tier)), u.R))
         u.dim("  List: %s" % sup["path"])
-        if open_it:
+        window = self._app_window(srv, look) if app else None
+        if window:
+            u.dim("  Opened as an app. Close the window to stop%s." % ("" if idle else " (or press Ctrl+C)"))
+        elif open_it:
             try:
                 browser.open_app(srv.link(), self.cfg.browser, size=look.window)
                 u.dim("  Opened as an app window in %s. Close the window to stop%s." % (self.cfg.browser, "" if idle else " (or press Ctrl+C)"))
@@ -69,8 +80,22 @@ class DeskCommands:
                             on_hold=lambda runs: u.warn("Still running: %s. The desk stops when it is done; keep this terminal open." % _names(runs)))
         except KeyboardInterrupt:
             why = "stopped"
+        finally:
+            if window:
+                window.close()
         u.ok("Support desk %s." % ("closed with its window" if why == "closed" else "stopped"))
         return 0
+
+    def _app_window(self, srv, look):
+        """The page as an installed app, or None after saying why not."""
+        srv.start()
+        try:
+            w = appwindow.open_window(srv.base, srv.link(), self.cfg.browser, Path(self.cfg.cache_dir) / "desk-window", look.window)
+        except appwindow.AppWindowError as e:
+            self.ui.warn("Could not open the desk as an app: %s. Opening the plain window." % e)
+            return None
+        w.watch(srv.base, srv.desk.idle.close)
+        return w
 
     def _print_link(self, srv):
         from ..serve import TICKET_PRINTED_S

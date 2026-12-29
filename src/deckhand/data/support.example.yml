@@ -131,7 +131,7 @@ actions:
     who: engineer
     asks_first: Restarts the PC. Anything the user has not saved is lost.
 
-  # software: a package the PC's fleet offers. Always asks first.
+  # software: a package the PC's fleet offers. Always asks first. Use its full name in Fleet; part of a name is refused.
   - id: vpn-install
     title: Install VPN client
     software: VPN Client

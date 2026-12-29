@@ -1,5 +1,24 @@
 # Changelog
 
+## 3.5.0 (2026-12-29)
+
+### serve: a team's page as an installed app
+- A team page with a web app manifest (`manifest:` in its `page.json`) opens as an installed app: no tabs, no address bar and, when the manifest asks for `window-controls-overlay`, no title strip. deckhand installs it by itself in a browser profile of its own (`cache_dir/desk-window`), so the everyday browser is not touched and nobody clicks anything. Nobody is signed in to that profile.
+- An installed app belongs to one address, so such a page uses port 8731. `--port` picks another. If the port is taken, deckhand says so and opens the plain window on a free port.
+- The link with its one-use ticket goes to the browser over a private pipe. It is not on a command line, and no debugging port is opened.
+- When the app can't be installed or opened, deckhand says why and opens the plain window.
+- Closing the app window stops the desk within a few seconds instead of a minute and a half. A run that is still going is finished first, as before. Stopping the desk closes the window.
+- The classic page and pages without a manifest open as before.
+
+### serve: a safer reinstall
+- **Changed:** a package needs its full name in the support file (any case). One that only contains the name is refused, for an install and for a removal. `serve --check --live` checks it the same way and names close ones.
+- A reinstall removes the app whenever Fleet installed it or finds it on the PC. Before, it went straight to the install unless Fleet's last status was "installed". When Fleet doesn't find the app, the run says there is nothing to remove.
+- The desk compares the ids Fleet gives each install and removal, so an older result no longer passes as this one. A failed install counts only when the next look finds the same failure, because Fleet tries again by itself.
+- After a removal, the desk keeps asking for the install for 5 minutes (was 3 tries). An answer it can't read no longer ends the run.
+- When a run ends badly after a removal, its first line says the app is, or may be, missing from the PC. The audit log says it too.
+- Nothing starts when Fleet already has an install or removal of that package waiting, or when the package has no uninstall script.
+- A click made just before the window closes can't start a run that the closing desk would cut short.
+
 ## 3.4.0 (2026-12-28)
 3.3.0 was never released; what it had is in here.
 

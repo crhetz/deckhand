@@ -1,10 +1,11 @@
 """`deckhand serve --check --live`: does Fleet have every script, report and package, and every policy and
 label, that the support file names? Reads only. The names are matched the way a run matches them
-(supportjobs.py) and the page (glance.py) match them: packages by exact name, else by one that contains
-it; everything else exactly, capitals included."""
+(supportjobs.py) and the page (glance.py) match them: packages by their full name in any case (swtitle.py),
+everything else exactly, capitals included."""
 from __future__ import annotations
 
 from . import endpoints as E
+from . import swtitle
 from .api import Fleet, renamed
 
 
@@ -13,11 +14,9 @@ def _names(rows, *keys):
 
 
 def _package(name, titles):
-    """"" when exactly one package matches; else why not."""
-    want = name.lower()
-    names = [{(t.get("display_name") or "").lower(), (t.get("name") or "").lower()} - {""} for t in titles]
-    n = sum(want in x for x in names) or sum(any(want in y for y in x) for x in names)
-    return "" if n == 1 else "missing" if not n else "matches %d packages" % n
+    """"" when exactly one package has this name; else why not."""
+    n = len(swtitle.named(titles, name))
+    return "" if n == 1 else "missing" if not n else "%d packages have this name" % n
 
 
 def live(fleet: Fleet, sup):
@@ -28,7 +27,7 @@ def live(fleet: Fleet, sup):
     problems = [(ar["name"], pr) for ar in sup["areas"] for pr in ar["problems"]]
     fleets = [(t["id"], t.get("name") or "?") for t in fleet.list_fleets()]
     out, lacks, odd = [], {a["id"]: [] for a in acts}, {a["id"]: [] for a in acts}
-    policies = set()
+    policies, near = set(), {a["id"]: set() for a in acts}
     everywhere = _names(renamed(fleet.get(E.reports(), "Listing reports") or {}, "reports", "queries", []), "name") if "report" in kinds else set()
     for tid, tname in fleets:
         have = {}
@@ -42,6 +41,8 @@ def live(fleet: Fleet, sup):
             why = _package(a["target"], titles) if a["kind"] == "software" else "" if a["target"] in have[a["kind"]] else "missing"
             if why == "missing":
                 lacks[a["id"]].append(tname)
+                if a["kind"] == "software":
+                    near[a["id"]].update(swtitle.similar(titles, a["target"]))
             elif why:
                 odd[a["id"]].append("%s in %s" % (why, tname))
         if any(pr["policy"] for _, pr in problems):
@@ -56,9 +57,9 @@ def live(fleet: Fleet, sup):
     for a in acts:
         what = "%s: %s %s" % (a["title"], {"software": "package"}.get(a["kind"], a["kind"]), a["target"])
         if odd[a["id"]]:
-            out.append(("bad", what, "%s; use the full package name" % ", ".join(odd[a["id"]])))
+            out.append(("bad", what, "%s; give one of them another name in Fleet" % ", ".join(odd[a["id"]])))
         if fleets and len(lacks[a["id"]]) == len(fleets):
-            out.append(("bad", what, "is in no fleet"))
+            out.append(("bad", what, "is in no fleet%s" % ("; the full name is needed, and close are: %s" % ", ".join(sorted(near[a["id"]])[:5]) if near[a["id"]] else "")))
         elif set(lacks[a["id"]]) - set(none):
             out.append(("warn", what, "is not in: %s" % ", ".join(n for n in lacks[a["id"]] if n not in none)))
     labels = {x.get("name") for x in (fleet.get(E.LABELS, "Listing labels") or {}).get("labels") or []} if any(

@@ -16,19 +16,21 @@ from . import deskroutes
 from .support import SupportError
 
 PKG = Path(__file__).resolve().parent
-TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".json": "application/json"}
+TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".json": "application/json", ".png": "image/png"}
 _CSP = "default-src 'none'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
 
 
 class Look:
     """One look of the desk: the only files it serves (path -> file), its content policy and its own routes."""
 
-    def __init__(self, name, folder, index, files=(), inline=False, routes=(), window=(560, 120)):
-        self.name, self.routes, self.window = name, tuple(routes), tuple(window)
+    def __init__(self, name, folder, index, files=(), inline=False, routes=(), window=(560, 120), manifest=""):
+        self.name, self.routes, self.window, self.app = name, tuple(routes), tuple(window), bool(manifest)
         self.files = {"/": Path(folder) / index}
         self.files.update({"/" + f: Path(folder) / f for f in files})
         src = "'unsafe-inline'" if inline else "'self'"
         self.csp = _CSP + "style-src %s; script-src %s" % (src, src)
+        if manifest:   # the browser reads the manifest and its icons under this policy too
+            self.csp = self.csp.replace("img-src data:", "img-src data: 'self'") + "; manifest-src 'self'"
 
 
 CLASSIC = Look("classic", PKG / "data" / "classic", "support.html", inline=True)
@@ -52,8 +54,8 @@ def _team(folder):
         d = json.loads(f.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         raise bad("can't be read: %s" % e) from e
-    if not isinstance(d, dict) or set(d) - {"name", "index", "files", "routes", "window"}:
-        raise bad("may only hold name, index, files, routes and window")
+    if not isinstance(d, dict) or set(d) - {"name", "index", "files", "routes", "window", "manifest"}:
+        raise bad("may only hold name, index, files, routes, window and manifest")
     name, index, files, window = d.get("name"), d.get("index"), d.get("files", []), d.get("window", [560, 120])
     if not isinstance(name, str) or not name.isidentifier() or name == "classic":
         raise bad("needs a name: one word, not classic")
@@ -64,7 +66,23 @@ def _team(folder):
             raise bad("names %r, which is not a file in that folder" % (x,))
         if x != d.get("routes") and Path(x).suffix not in TYPES:
             raise bad("lists %s; a page can only have %s files" % (x, ", ".join(TYPES)))
-    return Look(name, folder, index, files, routes=_routes(folder / d["routes"], bad) if "routes" in d else (), window=window)
+    manifest = d.get("manifest", "")
+    if manifest:
+        _manifest(folder, manifest, files, bad)
+    return Look(name, folder, index, files, manifest=manifest, routes=_routes(folder / d["routes"], bad) if "routes" in d else (), window=window)
+
+
+def _manifest(folder, manifest, files, bad):
+    """The web app manifest that lets the page open as an installed app (appwindow.py)."""
+    if manifest not in files:
+        raise bad("names %r as its manifest, which is not in files" % (manifest,))
+    try:
+        m = json.loads((folder / manifest).read_text(encoding="utf-8"))
+        ok = m["id"] == m["start_url"] == m["scope"] == "/" and m["name"] and all(i["src"].lstrip("/") in files for i in m["icons"]) and m["icons"]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        ok = False
+    if not ok:
+        raise bad("has a manifest without a name, icons that are in files, or \"/\" as its id, start_url and scope")
 
 
 def _routes(f, bad):

@@ -153,17 +153,17 @@ class GlanceTests(unittest.TestCase):
 class ServerTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="deckhand-serve-")
-        self.sw_status = "installed"
+        self.sw_status, self.installs, self.removals = "installed", 1, 0   # Fleet gives each install and removal its own id
 
         def software(fake):
-            return 200, {"software": [{"id": 55, "name": "VPN Client", "status": self.sw_status}]}
+            return 200, {"software": [self.package()]}
 
         def uninstall(fake):
-            self.sw_status = None
+            self.sw_status, self.removals = None, self.removals + 1
             return 202, {}
 
         def install(fake):
-            self.sw_status = "installed"
+            self.sw_status, self.installs = "installed", self.installs + 1
             return 202, {}
 
         self.script = "# Read-only.\nGet-Service\n"
@@ -201,6 +201,12 @@ class ServerTests(unittest.TestCase):
         self.t = threading.Thread(target=self.srv.serve, kwargs={"idle_s": 0, "stop": self.stop}, daemon=True)
         self.t.start()
         self.base = "http://127.0.0.1:%d" % self.srv.port
+
+    def package(self, **kw):
+        ids = {"last_install": {"install_uuid": "i%d" % self.installs} if self.installs else None,
+               "last_uninstall": {"script_execution_id": "u%d" % self.removals} if self.removals else None}
+        return dict({"id": 55, "name": "VPN Client", "status": self.sw_status, "installed_versions": None,
+                     "software_package": dict(ids, name="vpn.msi", has_uninstall_script=True)}, **kw)
 
     def tearDown(self):
         self.stop.set()
@@ -481,6 +487,19 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(asked, ["Reinstall VPN"])
             self.assertEqual(len(n) == 1, answer == "stop")
 
+    def test_ctrl_c_without_a_run_stops_at_once(self):
+        srv, n, here = serve.Server(self.desk), [], threading.current_thread()
+
+        def tick(s):
+            if threading.current_thread() is not here:
+                return time.sleep(s)
+            n.append(1)
+            if len(n) == 1:
+                raise KeyboardInterrupt
+        with mock.patch.object(serve, "time", mock.Mock(sleep=tick, monotonic=time.monotonic)):
+            self.assertEqual(srv.serve(idle_s=0, ask_stop=lambda runs: self.fail("nothing runs, so nothing to ask")), "stopped")
+        self.assertEqual(len(n), 2)
+
     def test_a_run_says_when_and_what_comes_next(self):
         j = self.wait_job(self.call("/api/run", {"host_id": 7, "action": "vpn-reinstall", "confirmed": True})[1]["job"])
         self.assertEqual((j["state"], len(j["at"]), j["next"]), ("done", len(j["steps"]), []))
@@ -542,7 +561,7 @@ class ServerTests(unittest.TestCase):
             n.append(1)
             if len(n) < 3:
                 return 503, {"message": "busy"}
-            self.sw_status = "installed"
+            self.sw_status, self.installs = "installed", self.installs + 1
             return 202, {}
         self.fake.routes[("POST", H + "/7/software/55/install")] = (install, None)
         self.assertEqual(self.wait_job(self.reinstall())["state"], "done")
@@ -552,11 +571,14 @@ class ServerTests(unittest.TestCase):
         self.fake.routes[("POST", H + "/7/software/55/install")] = (503, {"message": "busy"})
         j = self.wait_job(self.reinstall())
         self.assertEqual(j["state"], "failed")
-        self.assertIn("The PC does not have VPN Client now", j["lines"][0][1])
+        self.assertIn("VPN Client was removed from PC-0001 and is not confirmed back", j["lines"][0][1])
+        self.assertIn("could not be asked for", j["lines"][1][1])
+        self.settle()
+        self.assertIn("removed from PC-0001", self.log_rows()[-1]["result"])
 
     def test_lost_answer_to_the_removal_still_installs(self):
         def uninstall(fake):
-            self.sw_status = None   # it worked, but the answer is an error
+            self.sw_status, self.removals = None, 1   # it worked, but the answer is an error
             return 502, {"message": "bad gateway"}
         self.fake.routes[("POST", H + "/7/software/55/uninstall")] = (uninstall, None)
         self.assertEqual(self.wait_job(self.reinstall())["state"], "done")
@@ -572,9 +594,130 @@ class ServerTests(unittest.TestCase):
 
         def software(fake):
             n.append(1)
-            return (502, {}) if len(n) == 2 else (200, {"software": [{"id": 55, "name": "VPN Client", "status": self.sw_status}]})
+            return {2: (502, {}), 3: (200, "<html>"), 4: (200, {"software": []})}.get(len(n), (200, {"software": [self.package()]}))
         self.fake.routes[("GET", H + "/7/software?available_for_install=true&per_page=500")] = (software, None)
         self.assertEqual(self.wait_job(self.reinstall())["state"], "done")
+
+    # --- 3.5.0: a reinstall that is safe to interrupt, and says what it left behind ---
+    SW = ("GET", H + "/7/software?available_for_install=true&per_page=500")
+
+    def changed(self):
+        return self.posts("/install") + self.posts("/uninstall")
+
+    def test_part_of_a_package_name_changes_nothing(self):
+        for rows, say in (([self.package(name="VPN Client Pro")], "Close: VPN Client Pro"), ([self.package(), self.package(id=56)], "2 packages are called"),
+                          ([self.package(name="Mail")], "must be in the host's fleet")):
+            self.fake.routes[self.SW] = (200, {"software": rows})
+            j = self.wait_job(self.reinstall())
+            self.assertEqual(j["state"], "failed")
+            self.assertIn(say, " ".join(x[1] for x in j["lines"]))
+            self.settle()
+        self.assertFalse(self.changed())
+
+    def test_reinstall_removes_an_app_fleet_did_not_install(self):
+        good = self.fake.routes[self.SW][0]
+        for status in (None, "failed_install", "failed_uninstall"):   # on the PC, whatever the last run says
+            self.sw_status, n = status, len(self.posts("/uninstall"))
+            self.fake.routes[self.SW] = (lambda f: (200, {"software": [self.package(installed_versions=[{"version": "1"}])]}), None)
+            j = self.wait_job(self.reinstall())
+            self.assertEqual((j["state"], len(self.posts("/uninstall")) - n), ("done", 1), (status, j))
+            self.settle()
+        self.fake.routes[self.SW] = (good, None)
+
+    def test_reinstall_says_when_there_is_nothing_to_remove(self):
+        self.sw_status = None
+        j = self.wait_job(self.reinstall())
+        self.assertEqual(j["state"], "done")
+        self.assertIn("nothing to remove", j["steps"][0])
+        self.assertFalse(self.posts("/uninstall"))
+
+    def test_nothing_starts_while_fleet_has_one_waiting_or_without_an_uninstall_script(self):
+        for status, say in (("pending_install", "an install of VPN Client waiting"), ("pending_uninstall", "a removal of VPN Client waiting")):
+            self.sw_status = status
+            self.assertIn(say, self.wait_job(self.reinstall())["lines"][0][1])
+            self.settle()
+        self.sw_status = "installed"
+        self.fake.routes[self.SW] = (200, {"software": [self.package(software_package={"has_uninstall_script": False})]})
+        self.assertIn("no uninstall script", self.wait_job(self.reinstall())["lines"][0][1])
+        self.assertFalse(self.changed())
+
+    def test_an_old_result_is_not_the_answer(self):
+        def nothing(fake):
+            return 202, {}
+        self.fake.routes[("POST", H + "/7/software/55/install")] = (nothing, None)
+        self.desk.sup["actions"]["vpn-reinstall"]["do"] = "install"
+        for status in ("installed", "failed_install"):   # both from the install before this one
+            self.sw_status = status
+            j = self.wait_job(self.reinstall())
+            self.assertEqual(j["state"], "failed")
+            self.assertIn("Still not finished", j["lines"][0][1])
+            self.settle()
+        self.desk.sup["actions"]["vpn-reinstall"]["do"] = "reinstall"
+        self.fake.routes[("POST", H + "/7/software/55/uninstall")] = (nothing, None)
+        self.sw_status = None
+        self.fake.routes[self.SW] = (lambda f: (200, {"software": [self.package(installed_versions=[{"version": "1"}])]}), None)
+        n = len(self.posts("/install"))
+        j = self.wait_job(self.reinstall())
+        self.assertIn("may be missing from PC-0001", j["lines"][0][1])
+        self.assertIn("did not finish", j["lines"][1][1])
+        self.assertEqual(len(self.posts("/install")), n)
+
+    def test_fleets_own_second_try_is_waited_for(self):
+        seen = []
+
+        def software(fake):
+            if self.posts("/install"):
+                seen.append(1)
+                self.installs, self.sw_status = {1: (2, "failed_install"), 2: (3, "pending_install"), 3: (3, "failed_install")}.get(len(seen), (4, "installed"))
+            return 200, {"software": [self.package()]}
+        self.fake.routes[self.SW] = (software, None)
+        self.assertEqual(self.wait_job(self.reinstall())["state"], "done")
+
+    def test_failed_install_after_a_removal_says_the_app_is_gone(self):
+        def install(fake):
+            self.sw_status, self.installs = "failed_install", self.installs + 1
+            return 202, {}
+        self.fake.routes[("POST", H + "/7/software/55/install")] = (install, None)
+        j = self.wait_job(self.reinstall())
+        self.assertEqual([x[1].split(" ")[2] for x in j["lines"][:2]], ["was", "failed"])
+        self.assertEqual(j["state"], "failed")
+
+    def test_token_refused_during_the_removal_says_what_may_be_missing(self):
+        good = self.fake.routes[self.SW][0]
+        self.fake.routes[self.SW] = (lambda f: (401, {}) if self.posts("/uninstall") else good(f), None)
+        j = self.wait_job(self.reinstall())
+        self.assertIn("may be missing from PC-0001", j["lines"][0][1])
+        self.assertIn("401", j["lines"][1][1])
+
+    def test_failed_removal_leaves_the_app_and_says_so(self):
+        def uninstall(fake):
+            self.sw_status, self.removals = "failed_uninstall", 1
+            return 202, {}
+        self.fake.routes[("POST", H + "/7/software/55/uninstall")] = (uninstall, None)
+        j = self.wait_job(self.reinstall())
+        self.assertIn("Removing VPN Client failed. Nothing was reinstalled", j["lines"][0][1])
+        self.assertFalse(self.posts("/install"))
+
+    def test_install_a_policy_asked_for_first_counts(self):
+        def install(fake):   # Fleet refuses ours: the policy's own install is already there
+            self.sw_status, self.installs = "installed", 2
+            return 400, {"message": "Host already has a pending install/uninstall for this installer."}
+        self.fake.routes[("POST", H + "/7/software/55/install")] = (install, None)
+        self.assertEqual(self.wait_job(self.reinstall())["state"], "done")
+        self.assertEqual(len(self.posts("/install")), 1)
+
+    def test_nothing_starts_once_the_desk_is_closing(self):
+        ev = self.gate()
+        self.reinstall()
+        self.assertFalse(self.desk.jobs.close_if_idle())   # a run is going
+        ev.set()
+        self.settle()
+        n = len(self.changed())
+        self.assertTrue(self.desk.jobs.close_if_idle())
+        s, r = self.call("/api/run", {"host_id": 7, "action": "vpn-reinstall", "confirmed": True})
+        self.assertEqual(s, 503)
+        self.assertIn("closing", r["error"])
+        self.assertEqual(len(self.changed()), n)
 
     def test_log_that_cannot_be_written_is_said_once(self):
         warned = []
@@ -934,9 +1077,11 @@ class CliTests(unittest.TestCase):
         self.assertIn("Laptops has none of these items", err)
 
     def test_live_packages_and_labels(self):
-        code, err = self.live(packages={3: ["VPN Client Pro", "VPN Client Lite"]})
+        self.assertIn("VPN Client is in no fleet", self.live(packages={3: ["VPN Client Pro"], 4: ["VPN Client Lite"]})[1])
+        self.assertIn("close are: VPN Client Lite, VPN Client Pro", self.live(packages={3: ["VPN Client Pro"], 4: ["VPN Client Lite"]})[1])
+        code, err = self.live(packages={3: ["VPN Client", "vpn client"]})
         self.assertEqual(code, 1)
-        self.assertIn("matches 2 packages in Desktops", err)
+        self.assertIn("2 packages have this name in Desktops", err)
         code, err = self.live(sup=SUP.replace("VPN - Tunnel down", "VPN - tunnel down"))
         self.assertEqual(code, 1)
         self.assertIn("label VPN - tunnel down does not exist", err)

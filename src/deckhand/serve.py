@@ -1,7 +1,7 @@
 """`deckhand serve`: the support desk as a small local web page.
 
 Listens on 127.0.0.1 only, on a free port, and opens the page as an app window (Edge
---app). The link holds a ticket that works once and for a minute; the page trades it for the
+--app), or on a fixed port as an installed app when the page has a manifest (appwindow.py). The link holds a ticket that works once and for a minute; the page trades it for the
 session key, so the key is never on a command line. Every API call must carry that key and a
 Host header for this port, so other pages and other people on the network cannot use it.
 Calls Fleet with the person's own token (deckhand login). The routes are in deskroutes.py.
@@ -36,14 +36,20 @@ class Idle:
     jumps, the page gets the full idle time again to send its next ping."""
 
     def __init__(self, clock=time.monotonic):
-        self.clock, self.seen, self.looked = clock, None, None
+        self.clock, self.seen, self.looked, self.closed = clock, None, None, False
 
     def ping(self):
-        self.seen = self.clock()
+        self.seen, self.closed = self.clock(), False
+
+    def close(self):
+        """The window is known to be gone: no need to wait for missing pings."""
+        self.closed = True
 
     def gone(self, idle_s):
         now, before = self.clock(), self.looked
         self.looked = now
+        if self.closed and idle_s:
+            return True
         if self.seen is None or not idle_s:
             return False
         if before is not None and now - before > WAKE_GAP_S:
@@ -169,6 +175,7 @@ class Server:
         self.httpd = ThreadingHTTPServer(("127.0.0.1", port), make_handler(desk, self.port_ref))
         self.httpd.daemon_threads = True
         self.port_ref[0] = self.httpd.server_address[1]
+        self.thread = None
 
     @property
     def port(self):
@@ -176,7 +183,17 @@ class Server:
 
     def link(self, ttl=TICKET_S):
         """A link that opens the desk once, within ttl seconds."""
-        return "http://127.0.0.1:%d/#t=%s" % (self.port, self.desk.ticket(ttl))
+        return "%s#t=%s" % (self.base, self.desk.ticket(ttl))
+
+    @property
+    def base(self):
+        return "http://127.0.0.1:%d/" % self.port
+
+    def start(self):
+        """Answers from now on. serve() does this too; installing the page as an app needs it earlier."""
+        if self.thread is None:
+            self.thread = threading.Thread(target=self.httpd.serve_forever, args=(0.25,), daemon=True)
+            self.thread.start()
 
     def serve(self, idle_s=IDLE_S, stop=None, ask_stop=None, on_hold=None):
         """Serves until Ctrl+C, `stop` is set, or the page stopped pinging for idle_s seconds, and then
@@ -184,8 +201,7 @@ class Server:
         ask_stop(runs): Ctrl+C with runs going; returns "stop" (now), "stay" (keep the desk open) or
         "wait" (stop when the runs end; also the rule without ask_stop). on_hold(runs): told once when
         only the runs keep the desk up."""
-        t = threading.Thread(target=self.httpd.serve_forever, args=(0.25,), daemon=True)
-        t.start()
+        self.start()
         stopping = held = False
         try:
             while True:
@@ -193,14 +209,14 @@ class Server:
                     time.sleep(TICK_S)
                     stopping = stopping or bool(stop and stop.is_set())
                     gone, runs = self.desk.idle.gone(idle_s), self.desk.jobs.running()
-                    if not runs and (stopping or gone):
+                    if (stopping or gone) and not runs and self.desk.jobs.close_if_idle():
                         return "stopped" if stopping else "closed"
                     if runs and (stopping or gone) and not held and on_hold:
                         on_hold(runs)
                     held = bool(runs) and (stopping or gone)
                 except KeyboardInterrupt:
                     runs = self.desk.jobs.running()
-                    answer = (ask_stop(runs) if ask_stop else "wait") if runs else "stop"
+                    answer = ask_stop(runs) if runs and ask_stop else "wait"   # without runs, the next look stops it
                     if answer == "stop":
                         return "stopped"
                     stopping = stopping or answer == "wait"

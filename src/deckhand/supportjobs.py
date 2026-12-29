@@ -2,7 +2,9 @@
 page can show its steps while it waits. The desk's config, roles, search and glance are in support.py.
 
 A run outlives the window: the server stays up while running() is not empty (serve.py), so a reinstall
-that removed an app always gets to ask for the install. One script or software run at a time per PC."""
+that removed an app always gets to ask for the install. One script or software run at a time per PC.
+Fleet can't hold both halves of a reinstall itself: it refuses an install while a removal of the same
+package is waiting (checked in Fleet 5.0.0), so the desk asks for the install once the removal is done."""
 from __future__ import annotations
 
 import json
@@ -11,7 +13,7 @@ import time
 import uuid
 
 from . import endpoints as E
-from . import change
+from . import change, swtitle
 from .api import Fleet, FleetError, fleet_id_of, fleet_name_of, host_name, renamed
 from .support import summarize_rows, summarize_script
 
@@ -30,9 +32,10 @@ class Jobs:
     """Runs actions in the background so the page can show progress. One dict per job.
     warn(text) is told when the audit log can't be written."""
 
-    def __init__(self, fleet: Fleet, log_dir=None, sleep=time.sleep, poll_s=5, max_s=900, warn=None, script_max_s=600):
+    def __init__(self, fleet: Fleet, log_dir=None, sleep=time.sleep, poll_s=5, max_s=900, warn=None, script_max_s=600, again_s=300):
         self.fleet, self.log_dir, self.sleep, self.poll_s, self.max_s = fleet, log_dir, sleep, poll_s, max_s
-        self.script_max_s = script_max_s
+        self.script_max_s, self.again_s = script_max_s, again_s   # again_s: how long to keep asking for the install after a removal
+        self.closed = False
         self.warn = warn or (lambda text: None)
         self.jobs = {}
         self.active = {}   # job id -> job, from start until its last log line is written
@@ -60,6 +63,13 @@ class Jobs:
         with self.lock:
             return [{k: j[k] for k in ("title", "host", "changes")} for j in self.active.values()]
 
+    def close_if_idle(self):
+        """True when nothing runs, and from then on nothing starts: a click that was still being checked
+        when the window closed can't start a run that the stopping desk would cut short."""
+        with self.lock:
+            self.closed = self.closed or not self.active
+            return self.closed
+
     def active_ids(self):
         with self.lock:
             return set(self.active)
@@ -69,8 +79,10 @@ class Jobs:
         run is going on the same PC; reports and refetch may run alongside."""
         j = {"id": uuid.uuid4().hex[:12], "action": action["id"], "title": action["title"], "host": host_name(h), "host_id": h["id"], "serial": h.get("hardware_serial") or "",
              "state": "running", "steps": [], "at": [], "next": [], "lines": [], "raw": "", "via": "", "started": time.time(), "secs": 0,
-             "changes": changes, "alone": action["kind"] in ("script", "software"), "log_error": ""}
+             "changes": changes, "alone": action["kind"] in ("script", "software"), "log_error": "", "missing": ""}
         with self.lock:
+            if self.closed:
+                raise FleetError("The support desk is closing, so %s did not start." % j["title"], ["Start it again: deckhand serve"], 503)
             other = next((x for x in self.active.values() if x["alone"] and x["host_id"] == j["host_id"]), None) if j["alone"] else None
             if other:
                 raise FleetError("%s is still running on %s, so %s did not start." % (other["title"], j["host"], j["title"]),
@@ -100,6 +112,8 @@ class Jobs:
             self._set(j, state="failed", lines=[["bad", str(e)]] + [["info", x] for x in e.hints])
         except Exception as e:  # noqa: BLE001 - shown on the page, never swallowed
             self._set(j, state="failed", lines=[["bad", "deckhand hit an error: %s" % e]])
+        if j["missing"] and j["state"] != "done":   # the first thing to read, whatever went wrong after the removal
+            self._set(j, lines=[["bad", j["missing"]]] + j["lines"])
         self._set(j, secs=int(time.time() - j["started"]))
 
     def _log(self, j, a, who, state):
@@ -108,7 +122,8 @@ class Jobs:
         if not self.log_dir:
             return
         ch = change.Change(a["kind"], a["target"], a["title"], [{"id": j["host_id"], "name": j["host"], "serial": j["serial"]}], "", yes=not j["changes"])
-        ch.done({"id": j["host_id"]}, "started" if state == "started" else "%s in %ds" % (state, j["secs"]))
+        ch.done({"id": j["host_id"]}, "started" if state == "started" else "%s in %ds%s" % (
+            state, j["secs"], ". " + j["missing"] if j["missing"] and state != "done" else ""))
         try:
             change.record(self.log_dir, change.entries(ch, who, 0, via="serve", extra={
                 "run": j["id"], "state": state, "item": a["id"], "kind": a["kind"], "secs": j["secs"]}))
@@ -206,78 +221,118 @@ class Jobs:
     def _title(self, h, name):
         path = E.host_software(h["id"])
         titles = (self.fleet.get(path, "Listing software for %s" % host_name(h)) or {}).get("software") or []
-        want = name.lower()
-        names = lambda t: {(t.get("display_name") or "").lower(), (t.get("name") or "").lower()} - {""}
-        pick = [t for t in titles if want in names(t)] or [t for t in titles if any(want in n for n in names(t))]
-        if not pick:
-            raise FleetError("Fleet offers no package called '%s' to %s." % (name, host_name(h)),
-                             ["The package must be in the host's fleet (%s)." % (fleet_name_of(h))])
-        if len(pick) > 1:
-            raise FleetError("'%s' matches several packages: %s" % (name, ", ".join(sorted(t.get("name") or "?" for t in pick))),
-                             ["Use the full package name in the support file."])
-        return path, pick[0]
+        pick = swtitle.named(titles, name)
+        if len(pick) == 1:
+            return path, pick[0]
+        if pick:
+            raise FleetError("%d packages are called '%s' in %s, so nothing was started." % (len(pick), name, fleet_name_of(h)),
+                             ["Give one of them another name in Fleet, then use that name in the support file."])
+        near = swtitle.similar(titles, name)
+        raise FleetError("Fleet offers no package called '%s' to %s." % (name, host_name(h)),
+                         ["Close: %s. The support file needs the full name." % ", ".join(near[:5]) if near else
+                          "The package must be in the host's fleet (%s)." % fleet_name_of(h)])
 
-    def _wait(self, j, path, tid, done, label):
-        """Polls the host's software list until the title's status is in `done`.
-        Returns (True, status) or (False, None) after max_s. One failed read is not the end: the next poll asks again."""
+    def _row(self, path, tid, label):
+        """The package's row now, or None when Fleet gave no usable answer: the next poll asks again."""
+        try:
+            body = self.fleet.get(path, label)
+        except FleetError as e:
+            if e.status in (401, 403):
+                raise   # asking again won't help
+            return None
+        rows = body.get("software") if isinstance(body, dict) else None
+        return next((x for x in rows or [] if x.get("id") == tid), None)
+
+    def _wait_removed(self, path, tid, old):
+        """"gone", "failed", or "" when the removal did not end within max_s. old: the removal before this one."""
         for d in delays(self.poll_s, 30, self.max_s):
             self.sleep(d)
+            t = self._row(path, tid, "Checking the removal")
+            if t and swtitle.removal_id(t) not in ("", old) and t.get("status") != "pending_uninstall":
+                return "failed" if t.get("status") == "failed_uninstall" else "gone"
+        return ""
+
+    def _wait_installed(self, path, tid, old):
+        """"installed", "failed", or "" when the install did not end within max_s. old: the install before
+        this one. Fleet tries a failed install again by itself (up to 3 times, each with a new id), so it
+        only counts as failed when the next look finds the same failure."""
+        failed = None
+        for d in delays(self.poll_s, 30, self.max_s):
+            self.sleep(d)
+            t = self._row(path, tid, "Checking the install")
+            if not t or swtitle.install_id(t) in ("", old):
+                continue
+            if t.get("status") == "installed":
+                return "installed"
+            if t.get("status") == "failed_install":
+                if failed == swtitle.install_id(t):
+                    return "failed"
+                failed = swtitle.install_id(t)
+        return ""
+
+    def _install_after_removal(self, h, path, tid, name, old):
+        """The app is off the PC now, so a request that fails is made again for again_s."""
+        err = None
+        for d in delays(self.poll_s, 30, self.again_s):
             try:
-                rows = (self.fleet.get(path, label) or {}).get("software") or []
+                self.fleet.post(E.host_software_install(h["id"], tid), "Installing %s" % name)
+                return
             except FleetError as e:
                 if e.status in (401, 403):
-                    raise   # asking again won't help
-                continue
-            for x in rows:
-                if x.get("id") == tid and x.get("status") in done:
-                    return True, x.get("status")
-        return False, None
-
-    def _install_after_removal(self, h, path, tid, name):
-        """The app is off the PC now, so one failed request must not be the end: up to 3 tries."""
-        for _ in range(3):
-            try:
-                return self.fleet.post(E.host_software_install(h["id"], tid), "Installing %s" % name)
-            except FleetError as e:
+                    raise
                 err = e
-            self.sleep(self.poll_s)
-            try:   # the request may have arrived although its answer did not
-                rows = (self.fleet.get(path, "Checking the install") or {}).get("software") or []
-                if any(x.get("id") == tid and x.get("status") in ("pending_install", "installed") for x in rows):
-                    return None
-            except FleetError:
-                pass   # the next try, or the error below, says it
-        raise FleetError("%s was removed from %s, but the install could not be asked for. The PC does not have %s now."
-                         % (name, host_name(h), name), ["Install it from this desk or from Fleet.", str(err)] + err.hints, err.status)
+            self.sleep(d)
+            # the request may have arrived although its answer did not, or a Fleet policy asked for the install first
+            t = self._row(path, tid, "Checking the install")
+            if t and (t.get("status") == "pending_install" or (t.get("status") == "installed" and swtitle.install_id(t) not in ("", old))):
+                return
+        raise FleetError("The install could not be asked for: %s" % err, err.hints, err.status)
+
+    def _remove(self, j, h, path, t, name):
+        """Takes the app off the PC, or raises. From the request on, j["missing"] says what a run that
+        ends badly leaves behind."""
+        tid, pc, then = t["id"], host_name(h), ["Installing %s" % name]
+        self._step(j, "Removing %s" % name, then)
+        unsure = "%s may be missing from %s: its removal was asked for and nothing was installed. Check the host in Fleet; if %s is gone, install it." % (name, pc, name)
+        try:
+            self.fleet.post(E.host_software_uninstall(h["id"], tid), "Removing %s" % name)
+        except FleetError as e:
+            if e.status and e.status < 500:
+                raise   # Fleet said no: nothing was removed
+            self._step(j, "Fleet's answer got lost; checking whether the removal started", then)
+        self._set(j, missing=unsure)
+        end = self._wait_removed(path, tid, swtitle.removal_id(t))
+        if end == "failed":
+            self._set(j, missing="")
+            raise FleetError("Removing %s failed. Nothing was reinstalled." % name, ["See the host's activity in Fleet for the uninstall output."])
+        if not end:
+            raise FleetError("Removing %s did not finish in %d minutes." % (name, self.max_s // 60), ["Fleet may still remove it later."])
+        self._set(j, missing="%s was removed from %s and is not confirmed back. Check the host in Fleet; if no install is waiting there, install it from this desk or from Fleet." % (name, pc))
 
     def _do_software(self, j, a, h):
         if h.get("status") != "online":
             raise FleetError("%s is %s. Software only installs while the PC is online." % (host_name(h), h.get("status") or "offline"))
         path, t = self._title(h, a["target"])
-        tid, name = t["id"], t.get("display_name") or t.get("name") or a["target"]
-        if a["do"] == "reinstall" and t.get("status") == "installed":
-            self._step(j, "Removing %s" % name, ["Installing %s" % name])
-            try:
-                self.fleet.post(E.host_software_uninstall(h["id"], tid), "Removing %s" % name)
-            except FleetError as e:
-                if e.status and e.status < 500:
-                    raise   # Fleet said no: nothing was removed
-                self._step(j, "Fleet's answer got lost; checking whether the removal started", ["Installing %s" % name])
-            ok, st = self._wait(j, path, tid, {None, "failed_uninstall"}, "Checking the removal")
-            if not ok:
-                raise FleetError("Removing %s did not finish in %d minutes. Nothing was reinstalled." % (name, self.max_s // 60),
-                                 ["Fleet may still remove it later. Check the host in Fleet; if %s is gone, install it." % name])
-            if st == "failed_uninstall":
-                raise FleetError("Removing %s failed. Nothing was reinstalled." % name, ["See the host's activity in Fleet for the uninstall output."])
+        tid, name, old = t["id"], t.get("display_name") or t.get("name") or a["target"], swtitle.install_id(t)
+        self._set(j, via="Package: " + name)
+        if t.get("status") in ("pending_install", "pending_uninstall"):
+            raise FleetError("Fleet already has %s of %s waiting for %s, so nothing was started." % (
+                "an install" if t["status"] == "pending_install" else "a removal", name, host_name(h)), ["Try again when it is done. To see or cancel it: deckhand cancel %s" % host_name(h)])
+        again = a["do"] == "reinstall"
+        if again and not swtitle.can_remove(t):
+            raise FleetError("%s has no uninstall script in Fleet, so it can't be reinstalled. Nothing was started." % name,
+                             ["Use do: install in the support file, or add an uninstall script to the package."])
+        if again and swtitle.on_pc(t):
+            self._remove(j, h, path, t, name)
             self._step(j, "Installing %s" % name)
-            self._install_after_removal(h, path, tid, name)
+            self._install_after_removal(h, path, tid, name, old)
         else:
-            self._step(j, "Installing %s" % name)
+            self._step(j, "%s is not on the PC according to Fleet, so nothing to remove. Installing it" % name if again else "Installing %s" % name)
             self.fleet.post(E.host_software_install(h["id"], tid), "Installing %s" % name)
-        _, st = self._wait(j, path, tid, {"installed", "failed_install"}, "Checking the install")
-        if st == "installed":
-            self._set(j, via="Package: " + name, lines=[["ok", "%s installed" % name], ["info", "Refresh in a minute to see the area update."]])
-        elif st == "failed_install":
-            self._set(j, state="failed", via="Package: " + name, lines=[["bad", "%s failed to install" % name], ["info", "See the host's activity in Fleet for the install output."]])
+        end = self._wait_installed(path, tid, old)
+        if end == "installed":
+            self._set(j, lines=[["ok", "%s installed" % name], ["info", "Refresh in a minute to see the area update."]])
+        elif end == "failed":
+            self._set(j, state="failed", lines=[["bad", "%s failed to install" % name], ["info", "See the host's activity in Fleet for the install output."]])
         else:
-            self._set(j, state="failed", via="Package: " + name, lines=[["warn", "Still not finished after %d minutes. Check the host in Fleet." % (self.max_s // 60)]])
+            self._set(j, state="failed", lines=[["warn", "Still not finished after %d minutes. Check the host in Fleet." % (self.max_s // 60)]])
