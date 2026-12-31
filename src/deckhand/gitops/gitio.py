@@ -7,6 +7,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from .. import browser
@@ -129,6 +131,25 @@ class Git:
 class GitError(Exception):
     def __init__(self, args, msg):
         super().__init__("git %s: %s" % (" ".join(args), msg))
+
+
+@contextmanager
+def scratch_tree(git, commit):
+    """commit checked out in a throwaway worktree, so the clone and its branch stay as they are."""
+    tmp = Path(tempfile.mkdtemp(prefix="deckhand-tree-"))
+    tree = tmp / "repo"
+    try:
+        git("worktree", "add", "-q", "--detach", str(tree), commit)
+        yield tree
+    finally:
+        git("worktree", "remove", "--force", str(tree), check=False)
+        shutil.rmtree(tmp, ignore_errors=True)
+        git("worktree", "prune", check=False)
+
+
+def staged_commit(git, message):
+    """What is staged, as a commit on HEAD that no branch points at."""
+    return git("commit-tree", git("write-tree").strip(), "-p", "HEAD", "-m", message).strip()
 
 
 def find_bash():

@@ -11,7 +11,8 @@ What it looks for
   cache      files in .cache/ older than CACHE_DAYS
   fleetctl   fleetctl downloads (tools/bin/fleetctl-<version>) other than the server's version and the
              newest one (each is about 100 MB; preflight downloads the one it needs again)
-  branches   local gitops-repo branches already merged into main, or whose GitHub branch is gone
+  branches   local gitops-repo branches whose work is on main. One whose GitHub branch is gone but whose work
+             is not on main (a PR closed without merging) is listed and kept
 
 `apply` does exactly two things: it MOVES folders and files to <trash>/deckhand-tidy-<time>/ (macOS:
 ~/.Trash, open the Trash to get anything back; Windows: %LOCALAPPDATA%\\deckhand\\trash, a plain
@@ -272,6 +273,23 @@ def check_aged(rep, root, sub, days, plan):
         rep.rows(["%s ... %s" % (old[0].name, old[-1].name) if len(old) > 1 else old[0].name])
 
 
+def work_on_main(repo, branch):
+    """Is everything on branch on main (local or as last fetched)? Its commits, the same changes picked one by
+    one, or all of them as one squashed commit. When git can't say, the answer is no and the branch is kept."""
+    me = ("-c", "user.name=deckhand", "-c", "user.email=deckhand@localhost")
+    for main in ("main", "origin/main"):
+        code, fork = git(repo, "merge-base", main, branch)
+        if code:
+            continue
+        code, squash = git(repo, *me, "commit-tree", branch + "^{tree}", "-p", fork.strip(), "-m", "deckhand: is it on main?")
+        _, n = git(repo, "rev-list", "--count", "--merges", main + ".." + branch)   # git cherry leaves merges out, so they need the squash look
+        for tip in ([branch] if n.strip() == "0" else []) + ([squash.strip()] if code == 0 else []):
+            code, out = git(repo, "cherry", main, tip)   # "- <commit>": main has that change, "+": it does not
+            if code == 0 and not any(line.startswith("+") for line in out.splitlines()):
+                return True
+    return False
+
+
 def check_branches(rep, root, plan, repo_name):
     repo = root / repo_name
     if not (repo / ".git").exists():
@@ -281,11 +299,16 @@ def check_branches(rep, root, plan, repo_name):
     _, merged = git(repo, "branch", "--merged", "main", "--format=%(refname:short)")
     _, track = git(repo, "for-each-ref", "refs/heads", "--format=%(refname:short) %(upstream:track)")
     gone = {l.split()[0] for l in track.splitlines() if "[gone]" in l}
-    stale = sorted((set(merged.split()) | gone) - {"main", cur.strip()})
+    merged = set(merged.split())
+    kept = sorted(b for b in gone - merged - {"main", cur.strip()} if not work_on_main(repo, b))
+    stale = sorted((merged | gone) - set(kept) - {"main", cur.strip()})
     for b in stale:
-        plan.append({"branch": b, "repo": str(repo), "why": "merged into main" if b in merged.split() else "GitHub branch deleted"})
+        plan.append({"branch": b, "repo": str(repo), "why": "merged into main" if b in merged else "its work is on main, GitHub branch deleted"})
     rep.line("WARN" if stale else "PASS", "merged local branches", "%d merged: local copy will be deleted (the work is on main)" % len(stale) if stale else "")
     rep.rows(stale[:15] + (["... and %d more" % (len(stale) - 15)] if len(stale) > 15 else []))
+    if kept:
+        rep.line("WARN", "unmerged local branches", "%d kept: GitHub branch deleted, but the work is not on main" % len(kept))
+        rep.rows(["%s   (don't need it? git branch -D %s)" % (b, b) for b in kept[:15]] + (["... and %d more" % (len(kept) - 15)] if len(kept) > 15 else []))
     if cur.strip() != "main":
         rep.line("WARN", "clone is not on main", "on %s: finish that ship or run deckhand sync before staging new work" % cur.strip())
 

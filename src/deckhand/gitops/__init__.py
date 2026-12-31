@@ -21,7 +21,8 @@ A staging folder is either
                        `<something>push.sh "..."` line.
 
 Modules: gitio (git and process helpers), staging (staging folders and manifests),
-fleetctl (download and dry-run), preflight (checks before a PR), pr (ship, push, sync).
+fleetctl (download and dry-run), preflight (checks before a PR), prlabel (the label a repo
+asks for on some PRs), pr (ship, push, sync).
 """
 from .fleetctl import dry_run, get_fleetctl  # noqa: F401
 from .gitio import find_bash, Git, GitError  # noqa: F401

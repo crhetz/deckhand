@@ -66,8 +66,13 @@ class WindowTests(Fake):
         self.assertNotIn("secret", json.dumps(argv))      # the ticket is never on the command line
         self.assertFalse([a for a in argv["argv"] if a.startswith("--remote-debugging-port")])
         self.assertIn("--user-data-dir=%s" % (self.tmp / "p"), argv["argv"])
+        self.assertIn("--disable-component-update", argv["argv"])
+        self.assertIn("--disable-background-networking", argv["argv"])
         self.assertIn("--disable-features=msImplicitSignin", argv["argv"])
         w.close()
+        w.close()   # closing twice is safe and releases pipe FDs
+        self.assertIsNone(w._in)
+        self.assertIsNone(w._out)
         self.assertEqual(w.proc.wait(5), 0)
 
     def test_the_profile_is_private_and_signed_out(self):

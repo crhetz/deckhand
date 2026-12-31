@@ -1,5 +1,32 @@
 # Changelog
 
+## 3.6.0 (2026-12-31)
+
+### ship and push: the PR label your repo asks for
+- Some repos fail a PR that touches certain files until it has a label. With the new settings `pr_label` and `pr_label_script`, `ship` and `push` run the repo's own script on the change, list the files on the review card and ask `Add the <label> label to the PR? [y/N]`. Yes adds it. No, or Enter, opens the PR without it and says that its check fails until someone adds it.
+- Nothing is asked when the change doesn't need the label, or when the open PR has it already.
+- A script that can't tell is an error, and nothing is committed or pushed. So is one that takes over 2 minutes. A label that could not be added is an error with the PR's link, and the exit code is 1.
+- When GitHub's new-PR page is used instead of `gh`, the label is filled in there.
+- `push` to a branch with an open PR now says so and opens that PR. Before, it tried to make a second one and then opened GitHub's new-PR page.
+
+### push: what you check is what is pushed
+- **Fixed:** commits made earlier on a branch were pushed without the text check, and the review card and the saved patch left them out. Now they are checked and shown, and the card says how many there are.
+- **Fixed:** on a main that was behind GitHub, the checks ran on the old files. `push` now gets the latest main first, with your changes on top. A conflict is found before anything changes, and the files are named.
+- A main with commits of its own stops `push` and says how to put them on a branch. Before, they were left out of the PR without a word.
+
+### run and serve: no PowerShell, no "read-only"
+- **Changed:** on a computer without PowerShell, a `.ps1` never counts as read-only, so `run` and the support desk ask and `run --yes` stops. Before, only the text rules looked at it, and they let through things like `Invoke-RestMethod -Method DELETE` or a program they don't know. Install PowerShell to get the full check back.
+
+### tidy: unmerged branches stay
+- **Fixed:** a local branch whose GitHub branch was deleted counted as merged, also when its PR was closed without merging. `tidy` now looks for the work on main, squash merges included. What isn't there is listed as unmerged and kept.
+
+### serve: a smaller app window profile
+- The desk's own Edge or Chrome profile no longer downloads browser components in the background. A new profile is about 20 MB instead of several hundred.
+- Closing the desk releases its pipes to the browser. A message from the browser that can't be read ends the wait at once instead of after 20 seconds.
+
+### Errors
+- **Fixed:** some hints were printed one letter per line, for example when the `fleetctl` setting pointed at a missing file.
+
 ## 3.5.0 (2026-12-29)
 
 ### serve: a team's page as an installed app

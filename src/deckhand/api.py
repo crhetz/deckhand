@@ -35,7 +35,7 @@ def match_name(items, want, key="name"):
 class FleetError(Exception):
     def __init__(self, message, hints=(), status=None, reason=None):
         super().__init__(message)
-        self.hints = [h for h in hints if h]
+        self.hints = [h for h in ([hints] if isinstance(hints, str) else hints) if h]
         self.status = status
         self.reason = reason
 

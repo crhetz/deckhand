@@ -88,5 +88,12 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(api.error_reason("plain text"), "plain text")
 
 
+
+class HintTests(unittest.TestCase):
+    def test_one_hint_given_as_text_stays_one_hint(self):
+        self.assertEqual(api.FleetError("x", "Fix the path.").hints, ["Fix the path."])
+        self.assertEqual(api.FleetError("x", ["a", ""]).hints, ["a"])
+
+
 if __name__ == "__main__":
     unittest.main()

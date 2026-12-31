@@ -9,6 +9,7 @@ from pathlib import Path
 
 import test_commands as tc
 from fakefleet import FakeFleet
+from needsps import needs_powershell
 from test_cancel import INSTALL, SCRIPT1, SCRIPT3, Q
 from test_commands import H, OFF, PC, SW, ident
 
@@ -41,12 +42,14 @@ def big_diag():
 
 
 class LintTests(unittest.TestCase):
+    @needs_powershell
     def test_small_read_only_diag_passes(self):
         text = SECTION_DIAG % ("Out-Check 'PASS' 'a' 'b'", "Out-Check 'PASS' 'c' 'd'")
         r = lint.lint(text, "Get-AcmeDiag.ps1")
         self.assertTrue(r.ok, r.checks)
         self.assertTrue(r.diag)
 
+    @needs_powershell
     def test_too_big_fails_and_split_fits(self):
         text = big_diag()
         self.assertGreater(len(text), lint.LIMIT)
@@ -82,6 +85,7 @@ class LintTests(unittest.TestCase):
 class LintCommandTests(unittest.TestCase):
     setUp, tearDown, deckhand = tc.CommandTests.setUp, tc.CommandTests.tearDown, tc.CommandTests.deckhand
 
+    @needs_powershell
     def test_lint_by_name_in_diag_folder_no_fleet_call(self):
         (self.diag / "Get-AcmeDiag.ps1").write_text(SECTION_DIAG % ("Out-Check 'PASS' 'a' 'b'", ""), encoding="utf-8")
         rc, out, err = self.deckhand("lint", "Get-AcmeDiag")
@@ -96,6 +100,7 @@ class LintCommandTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertFalse(jdata(out, "lint")[0]["ok"])
 
+    @needs_powershell
     def test_split_writes_parts_and_never_overwrites(self):
         f = self.tmp / "Get-AcmeBigDiag.ps1"
         f.write_text(big_diag(), encoding="utf-8")
@@ -215,6 +220,7 @@ class WaitBusyTests(unittest.TestCase):
         tc.CommandTests.setUp(self)
         (self.diag / "Get-AcmeDiag.ps1").write_text("# Get-AcmeDiag.ps1 - read-only\nWrite-Output 'RESULT: PASS'\n", encoding="utf-8")
 
+    @needs_powershell
     def test_busy_without_wait_says_how(self):
         self.fake.routes[RUN] = BUSY
         rc, _, err = self.deckhand("run", "PC-0001", "Get-AcmeDiag", "--yes")
@@ -222,6 +228,7 @@ class WaitBusyTests(unittest.TestCase):
         self.assertIn("--wait-busy", err)
         self.assertEqual(len(self.posts()), 1)
 
+    @needs_powershell
     def test_busy_then_free_runs(self):
         answers = iter([BUSY, BUSY, (200, {"output": "  PASS  a  b\nRESULT: PASS  1 pass, 0 fail, 0 warn\n", "exit_code": 0})])
         self.fake.routes[RUN] = (lambda fake: next(answers), None)

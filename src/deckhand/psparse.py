@@ -3,7 +3,7 @@ call, file redirect, function and assignment in the script. It parses only; noth
 runs (Parser.ParseInput builds the syntax tree and stops). Used by the read-only check (readonly.py).
 
 pwsh is used when it is installed; on Windows, Windows PowerShell (powershell.exe) also has the parser.
-No PowerShell at all: parse() returns None and the caller says the check ran without the parser."""
+No PowerShell at all: parse() returns None and the script does not count as read-only."""
 from __future__ import annotations
 
 import base64

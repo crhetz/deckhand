@@ -44,6 +44,8 @@ DEFAULTS = {
     "branch_prefix": "deckhand/",           # branches made by ship / push
     "check_script": "",       # repo-relative Python script run by preflight and check (e.g. ci/check.py)
     "lint_script": "",        # repo-relative PowerShell lint script; empty = the bundled one
+    "pr_label": "",           # ship/push: the PR label your repo asks for on some changes; set together with pr_label_script
+    "pr_label_script": "",    # repo-relative Python script that says when (see gitops/prlabel.py)
     "fleetctl": "",           # path to a fleetctl to use as-is; empty = download the one matching the server
     "team_name": "",          # a team edition: shown as "<name> edition" in version, help, doctor and the TUI
     "team_color": "",         # its accent color, #RRGGBB
@@ -52,7 +54,7 @@ DEFAULTS = {
 }
 ENV = {k: "DECKHAND_" + k.upper() for k in DEFAULTS}
 ENV.update({"tools_dir": "DECKHAND_TOOLS"})
-OPTIONAL_EMPTY = {"fleet_url", "default_fleet", "check_script", "lint_script", "fleetctl", "team_name", "team_color", "private_names", "tidy_layout"}  # may be "" in the file
+OPTIONAL_EMPTY = {"fleet_url", "default_fleet", "check_script", "lint_script", "pr_label", "pr_label_script", "fleetctl", "team_name", "team_color", "private_names", "tidy_layout"}  # may be "" in the file
 
 
 class ConfigError(Exception):
@@ -76,6 +78,8 @@ class Config:
     branch_prefix: str
     check_script: str
     lint_script: str
+    pr_label: str
+    pr_label_script: str
     fleetctl: str
     team_name: str
     team_color: str

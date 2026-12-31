@@ -170,7 +170,8 @@ class SetupFlowTests(unittest.TestCase):
     def test_team_file_suggests_and_copies(self):
         team = self.tmp / "team.json"
         team.write_text(json.dumps({"fleet_url": self.fake.url, "default_fleet": "Pilot", "team_name": "Acme",
-                                    "team_color": "#009CDE", "branch_prefix": "team/", "check_script": "ci/check.py"}))
+                                    "team_color": "#009CDE", "branch_prefix": "team/", "check_script": "ci/check.py",
+                                    "pr_label": "production", "pr_label_script": "ci/guard.py"}))
         rc, out, _ = self.go(["", "n"], team=team)   # Enter accepts the suggested URL; the team's answers are kept
         self.assertEqual(rc, 0, out)
         s = self.settings()
@@ -180,6 +181,8 @@ class SetupFlowTests(unittest.TestCase):
         self.assertEqual((s["team_name"], s["team_color"]), ("Acme", "#009CDE"))
         self.assertIn("Acme edition loaded", out)
         self.assertIn("Branches start with team/", out)
+        self.assertEqual((s["pr_label"], s["pr_label_script"]), ("production", "ci/guard.py"))
+        self.assertIn("ship asks before adding the PR label production", out)
 
     def test_team_file_answers_count_when_the_optional_part_is_skipped(self):
         logo = self.tmp / "logo.png"

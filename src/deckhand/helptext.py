@@ -485,6 +485,8 @@ def _ship(h):
     h.line("With no name it lists the folders that are ready (not on main yet) to pick from.")
     h.line("Never pushes to main, never merges. A failed step leaves the clone clean: the")
     h.line("applied changes go to git stash, never deleted. Logged to %s/ship-*.log." % _short(h.cfg.log_dir))
+    if h.cfg.pr_label:
+        h.line("When the change needs the %s label, the card asks y/N and adds it." % h.cfg.pr_label)
     h.sec("Options")
     h.cmd("--list", "Folders ready to ship, with their PR titles")
     h.cmd("--here \"title\"", "Same as push: the changes already in your clone")
@@ -500,7 +502,8 @@ def _push(h):
     h.title("deckhand push \"<PR title>\" [--all-ps]")
     h.line("The changes already in %s (after a fix by hand) to a draft PR:" % _short(h.cfg.repo))
     h.line("pre-flight, review card, [y/N], branch, commit, push, PR. On a branch that already")
-    h.line("has unpushed commits it pushes those. Same as: deckhand ship --here \"title\"")
+    h.line("has unpushed commits it checks, shows and pushes those too. On a main that is behind")
+    h.line("it gets the latest main first. Same as: deckhand ship --here \"title\"")
 
 
 def _preflight(h):
@@ -559,7 +562,8 @@ def _tidy(h):
     h.title("deckhand tidy [--apply]")
     h.line("Checks that %s is in its agreed layout and lists" % _short(str(_root(h))) + " what can go: staging folders")
     h.line("already on main or replaced by a newer version, logs older than 30 days, caches")
-    h.line("older than 7 days, and local gitops-repo branches that are merged.")
+    h.line("older than 7 days, and local gitops-repo branches whose work is on main. A branch")
+    h.line("whose PR was closed without merging is listed and kept.")
     h.line("Without --apply it changes nothing.")
     h.line("Folders of your own at the top of the root count as part of the layout when the")
     h.line("tidy_layout setting lists them (comma-separated) in your config file.")

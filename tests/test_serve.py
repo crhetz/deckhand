@@ -16,6 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 from fakefleet import FakeFleet
+from needsps import needs_powershell
 
 from deckhand import change, cli, config, desklook, deskroutes, glance, serve, support, supportjobs, words
 from deckhand.api import Fleet
@@ -275,6 +276,7 @@ class ServerTests(unittest.TestCase):
         s, r = self.call("/api/run", {"host_id": 7, "action": "triage"})
         self.assertEqual(s, 403, r)
 
+    @needs_powershell
     def test_audit_line_says_whether_it_asked(self):
         for action, asked in (("triage", False), ("vpn-reinstall", True)):
             s, r = self.call("/api/run", {"host_id": 7, "action": action, **({"confirmed": True} if asked else {})})
@@ -298,6 +300,7 @@ class ServerTests(unittest.TestCase):
         row = json.loads(log.splitlines()[-1])
         self.assertEqual((row["who"], row["via"], row["host_id"]), ("pat@example.com", "serve", 7))
 
+    @needs_powershell
     def test_script_run_uses_saved_script_in_host_fleet(self):
         s, r = self.call("/api/run", {"host_id": 7, "action": "triage"})
         j = self.wait_job(r["job"])
@@ -394,12 +397,14 @@ class ServerTests(unittest.TestCase):
         self.desk.look = desklook.CLASSIC
         self.assertEqual(self.call("/api/ours/7")[0], 404)
 
+    @needs_powershell
     def test_script_on_an_offline_pc_is_not_queued(self):
         self.fake.routes[("GET", H + "/7")] = (200, {"host": dict(PC, status="offline")})
         s, r = self.call("/api/run", {"host_id": 7, "action": "triage"})
         self.assertEqual(self.wait_job(r["job"])["state"], "failed")
         self.assertFalse(self.posts("/scripts/run"))
 
+    @needs_powershell
     def test_script_without_an_answer_says_it_is_still_queued(self):
         self.answers = [{"output": "", "exit_code": None}]
         self.desk.jobs.script_max_s = 30
@@ -409,6 +414,7 @@ class ServerTests(unittest.TestCase):
         self.assertIn("still queued", j["lines"][0][1])
         self.assertIn("deckhand cancel PC-0001", j["lines"][1][1])
 
+    @needs_powershell
     def test_one_failed_result_poll_does_not_end_the_script(self):
         good, n = self.fake.routes[("GET", "/api/v1/fleet/scripts/results/e1")][0], []
 
@@ -989,6 +995,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("areas:", out)
 
+    @needs_powershell
     def test_check_warns_about_scripts_and_roles(self):
         tmp = tempfile.mkdtemp()
         sup = SUP.replace("    script: Repair-Vpn.ps1\n    who: engineer", "    script: Repair-Vpn.ps1\n    who: help-desk")

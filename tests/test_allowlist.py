@@ -108,11 +108,15 @@ class PowerShellTests(unittest.TestCase):
 
 
 class NoPowerShellTests(unittest.TestCase):
-    def test_falls_back_to_the_text_rules_and_says_so(self):
+    def test_without_powershell_nothing_counts_as_read_only(self):
         with mock.patch.object(psparse, "exe", lambda: None):
             ok, why, how = readonly.check_full("# read-only\nGet-Service\n", "ps1")
-            self.assertTrue(ok)
+            self.assertFalse(ok)
+            self.assertEqual(why, [readonly.NO_PS])
             self.assertIn("text rules only", how)
+            for code in ("Invoke-RestMethod https://example.test/x -Method DELETE", "wipe.exe --all"):   # the text rules alone let these through
+                self.assertFalse(readonly.check_full("# read-only\n%s\n" % code, "ps1")[0], code)
+            self.assertTrue(readonly.check_full("# read-only\nuptime\n", "sh")[0], "shell scripts don't need PowerShell")
             self.assertFalse(readonly.check_full("# read-only\nRemove-Item x\n", "ps1")[0])
             r = lint.lint("# Get-AcmeDiag.ps1 - read-only\nWrite-Output 'RESULT: PASS'\n", "Get-AcmeDiag.ps1")
             self.assertIn(("INFO", "checked with"), [(s, c) for s, c, _ in r.checks])

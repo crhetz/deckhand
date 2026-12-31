@@ -4,8 +4,8 @@ A script counts as read-only only when ALL hold:
   1. a comment in it says so ("read-only" or "readonly"),
   2. its code (comments left out) uses none of the commands below that change a PC (the 2.6 text rules), and
   3. everything it calls is on the allow-list (allowlist.py, data/readonly-allow.json). PowerShell is read
-     by PowerShell's own parser (psparse.py); with no PowerShell on this computer, step 3 is skipped for
-     .ps1 and check_full says so.
+     by PowerShell's own parser (psparse.py); with no PowerShell on this computer, step 3 can't be done,
+     so no .ps1 counts as read-only and run asks.
 
 It reads the script; it never runs it. It errs towards "changes PC": a script that writes even a temp
 file is not read-only here. The reasons it gives name the line, so the author can see why.
@@ -86,6 +86,7 @@ _SH = [
                 r"scutil\s+--set|networksetup\s+-set|pmset\s+-?[a-z]|spctl\s+--(?:add|remove|master))"), "system change"),
     (re.compile(r"(?<![0-9&])>>?\s*(?!/dev/null\b)(?!&)[\"']?[A-Za-z0-9_.~$/-]"), "redirect to a file"),
 ]
+NO_PS = "there is no PowerShell on this computer to check it with (install pwsh)"
 _MARK = re.compile(r"read-?only", re.I)
 _FUNC = re.compile(r"^\s*function\s+(?:(?:global|script|local):)?([A-Za-z][\w-]*)", re.I | re.M)
 
@@ -177,7 +178,7 @@ def check_full(text, kind):
         except RuntimeError as e:
             return False, rules + [str(e) + "; not counted as read-only"], "PowerShell's parser (it failed)"
         if parsed is None:
-            return not rules, rules, "the text rules only: no PowerShell on this computer to parse it (install pwsh for the full check)"
+            return False, rules + [NO_PS], "the text rules only: no PowerShell on this computer to parse it"
         allow = allowlist.check_ps(parsed)
         how = "PowerShell %s's parser, the allow-list and the text rules" % parsed.get("ps", "")
     else:

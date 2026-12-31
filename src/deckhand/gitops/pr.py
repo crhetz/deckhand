@@ -3,15 +3,15 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
 import subprocess
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 from .. import browser
 from ..ui import is_terminal
 
-from .gitio import Git, GitError, logged
-from . import textcheck
+from .gitio import Git, GitError, logged, scratch_tree, staged_commit
+from . import prlabel, textcheck
 from .preflight import preflight
 from .staging import ManifestError, SHIPPED, apply_manifest, load_manifest, pick_folder, pushed_record, ready_folders, run_apply_sh, title_of
 
@@ -56,6 +56,7 @@ def ship(app, want, title=None, all_ps=False):
     repo = Path(app.cfg.repo)
     if not (repo / ".git").exists():
         u.die("%s is not a git clone." % repo, "Clone your gitops repo there, or set \"repo\" in the config file / DECKHAND_REPO.")
+    prlabel.check_settings(app)
     d = pick_folder(app, want)
     manifest = None
     if (d / "ship.json").is_file():
@@ -112,6 +113,7 @@ def push(app, title, all_ps=False):
     repo = Path(app.cfg.repo)
     if not (repo / ".git").exists():
         u.die("%s is not a git clone." % repo)
+    prlabel.check_settings(app)
     git = Git(repo, u)
     with logged(app, "push") as log:
         try:
@@ -139,9 +141,49 @@ def push(app, title, all_ps=False):
                 git("pull", "-q", "--ff-only", "origin", base)
                 if git("stash", "pop", "-q", check=False).returncode:
                     u.die("Your changes conflict with the latest %s. They are kept in git stash list." % base)
+            elif cur in (base, "HEAD"):
+                _catch_up(app, git, base)
+                if not git.dirty():
+                    u.info("The latest %s already has these changes. Nothing to push." % base)
+                    return 0
             return _finish(app, git, base, title, "Pushed with `deckhand push`.", all_ps, retry="deckhand push \"%s\"" % title)
         except GitError as e:
             u.die(str(e))
+
+
+def _catch_up(app, git, base):
+    """push from main: brings the clone to the latest main under the changes, so pre-flight, the text check, the
+    label check and the review card all see what is pushed. Stops, with the clone as it was, when it can't."""
+    u, new = app.ui, "origin/" + base
+    if git("merge-base", "--is-ancestor", "HEAD", new, check=False).returncode:
+        u.die("Local %s has commits that are not on GitHub, and deckhand never pushes to %s." % (base, base),
+              "Put them on a branch: git switch -c <name>", "Then run deckhand push again. Nothing changed.")
+    behind = git("rev-list", "--count", "HEAD.." + new).strip()
+    if behind == "0":
+        return
+    git("add", "-A")
+    mine = staged_commit(git, "deckhand: your changes")
+    git("reset", "-q")
+    with scratch_tree(git, new) as tree:   # tried out there first
+        clash = Git(tree, u)("cherry-pick", "-n", mine, check=False).returncode
+        files = Git(tree, u)("diff", "--name-only", "--diff-filter=U").split("\n") if clash else []
+    if clash:
+        u.die("Your changes conflict with the latest %s%s." % (base, ": " + ", ".join(f for f in files if f) if any(files) else ""),
+              "Nothing changed. Bring them up to date by hand: git stash -u; git pull; git stash pop", "Fix the conflict, then run deckhand push again.")
+    git("stash", "push", "--include-untracked", "-q", "-m", "deckhand %s: onto the latest %s" % (stamp(), base))
+    git("merge", "-q", "--ff-only", new)
+    if git("stash", "pop", "-q", check=False).returncode:
+        u.die("Your changes could not be put back on the latest %s. They are kept in git stash list." % base)
+    u.info("Your clone was %s commit(s) behind. It is on the latest %s now, with your changes on top." % (behind, base))
+
+
+def _since(git, base, branch):
+    """Where an existing branch's unpushed work starts: what GitHub has of the branch, else where it left main."""
+    for ref in ("origin/" + branch, "origin/" + base):
+        p = git("merge-base", "HEAD", ref, check=False)
+        if p.returncode == 0:
+            return p.stdout.strip()
+    raise GitError(("merge-base", "HEAD", "origin/" + base), "%s shares no history with %s" % (branch, base))
 
 
 def _text_rules(app):
@@ -157,11 +199,12 @@ def _check_pr_text(app, title, body, fix):
         app.ui.die("Nothing changed.", "Say what changed and why, not who asked or where it was discussed.", fix)
 
 
-def _check_added_lines(app, git, staged, retry):
-    """Lines the change adds that name a person or AI-chat context: listed, then one y/N (No without a terminal)."""
+def _check_added_lines(app, git, staged, retry, since):
+    """Lines the change adds since that commit that name a person or AI-chat context: listed, then one y/N (No
+    without a terminal)."""
     u = app.ui
     names = textcheck.names_of(app.cfg.private_names)
-    hits = textcheck.scan_diff(git("diff", "--cached", "-U0", "--no-color", "--no-ext-diff"), _text_rules(app))
+    hits = textcheck.scan_diff(git("diff", "--cached", "-U0", "--no-color", "--no-ext-diff", since), _text_rules(app))
     if not hits:
         u.ok("Text check: no names%s or AI-chat context in the added lines" % ("" if names else " (private_names is empty)"))
         return
@@ -185,8 +228,8 @@ def _branch_name(app, title):
 
 def _pr_state(git, branch):
     """MERGED, CLOSED or OPEN for the newest PR from branch, or "" when gh is missing, signed out or knows none."""
-    gh = shutil.which("gh")
-    if not gh or subprocess.run([gh, "auth", "status", "--hostname", "github.com"], capture_output=True).returncode:
+    gh = prlabel.signed_in_gh()
+    if not gh:
         return ""
     p = subprocess.run([gh, "pr", "list", "--head", branch, "--state", "all", "--limit", "1", "--json", "state",
                         "--jq", ".[0].state // empty"], cwd=str(git.repo), capture_output=True, text=True)
@@ -194,8 +237,8 @@ def _pr_state(git, branch):
 
 
 def _unpushed(git, cur):
-    """A branch (not main) with commits that are not on GitHub yet."""
-    if cur in ("main", "HEAD"):
+    """A branch with commits that are not on GitHub yet."""
+    if cur == "HEAD":
         return False
     for ref in ("@{u}", "origin/main"):
         p = git("rev-list", "--count", "%s..HEAD" % ref, check=False)
@@ -226,16 +269,28 @@ def _finish(app, git, base, title, body, all_ps, retry, staged=False):
     new_branch = cur in (base, "HEAD")
     branch = _branch_name(app, title) if new_branch else cur
     git("add", "-A")
-    _check_added_lines(app, git, staged, retry)
-    stat = git("diff", "--cached", "--stat").rstrip()
+    since = "HEAD" if new_branch else _since(git, base, branch)   # commits made earlier are pushed too, so they are checked and shown
+    _check_added_lines(app, git, staged, retry, since)
+    try:
+        why_label = prlabel.reasons(app, git, base)
+    except prlabel.LabelError as e:
+        git("reset", "-q")
+        if staged:
+            _set_aside(app, git, "label check")
+        u.die(str(e), *e.hints, "Nothing was committed or pushed. Then run: %s" % retry)
+    pr = None if new_branch else prlabel.open_pr(git, branch)
+    stat = git("diff", "--cached", "--stat", since).rstrip()
     patch = Path(app.cfg.log_dir) / ("push-%s.patch" % stamp())
-    patch.write_text(git("diff", "--cached"), encoding="utf-8")
+    patch.write_text(git("diff", "--cached", since), encoding="utf-8")
     slug = git.github_slug() or "?"
 
     u.header("%sReview" % ("4/4 " if staged else ""))
     u.kv("PR title", title)
     u.kv("Branch", "%s %s new, from %s" % (branch, u.S["sep"], base) if new_branch else "%s (adding to it)" % branch)
-    u.kv("Repo", "%s, draft PR into %s" % (slug, base))
+    earlier = int(git("rev-list", "--count", since + "..HEAD").strip())
+    if earlier:
+        u.kv("Includes", "%d commit(s) already on this branch and not on GitHub yet" % earlier)
+    u.kv("Repo", "%s, %s into %s" % (slug, "open PR #%s" % pr["number"] if pr else "draft PR", base))
     u.kv("As", "%s <%s>" % (name, email))
     if notes:
         u.kv("Dry run", "NOT finished here (upstream download error); the PR body says so and its check runs it again")
@@ -244,7 +299,8 @@ def _finish(app, git, base, title, body, all_ps, retry, staged=False):
         for line in stat.splitlines():
             u._e("    " + line)
     u._e("")
-    if not u.confirm("Commit and push this as a draft PR?"):
+    label = prlabel.ask(app, why_label, pr)
+    if not u.confirm("Commit and push this %s?" % ("to the open PR" if pr else "as a draft PR")):
         git("reset", "-q")
         if staged:
             _set_aside(app, git, "not pushed")
@@ -262,7 +318,13 @@ def _finish(app, git, base, title, body, all_ps, retry, staged=False):
     if git.live("push", "-q", "-u", "origin", branch):
         u.die("Push failed (above). Your commit is safe on %s." % branch, "Fix the sign-in, then run: deckhand push \"%s\"" % title)
     u.ok("Pushed %s" % branch)
-    url = _open_pr(app, slug, base, branch, title, body)
+    if pr:
+        url = pr["url"]
+        u.ok("PR #%s is already open; the new commit is on it." % pr["number"])
+        labelled = not label or prlabel.add(app, slug, url, label)
+        _show(app, url)
+    else:
+        url, labelled = _open_pr(app, slug, base, branch, title, body, label)
     if staged:
         (staged / SHIPPED).write_text(json.dumps({"branch": branch, "pr": url, "title": title,
                                                   "at": datetime.now().strftime("%Y-%m-%d %H:%M")}, indent=1), encoding="utf-8")
@@ -275,32 +337,45 @@ def _finish(app, git, base, title, body, all_ps, retry, staged=False):
         u.info("%d more staging folder(s) ready: %s. Next: deckhand ship" % (len(more), ", ".join(r["dir"].name for r in more[:5])))
     else:
         u.info("Nothing else is waiting to ship. After the PR merges, deckhand tidy clears the staging folder.")
+    if not labelled:
+        u.warn("The PR is there, but still without its %s label (see above)." % label)
+        return 1
     return 0
 
 
-def _open_pr(app, slug, base, branch, title, body):
+def _show(app, url):
+    try:
+        browser.open_url(url, app.cfg.browser)
+    except browser.BrowserError as e:
+        app.ui.warn("%s, so the PR was not opened." % e)
+
+
+def _open_pr(app, slug, base, branch, title, body, label=""):
+    """(the PR's link, False when the label it needs could not be added)."""
     u = app.ui
-    gh = shutil.which("gh")
-    if gh and subprocess.run([gh, "auth", "status", "--hostname", "github.com"], capture_output=True).returncode == 0:
+    gh = prlabel.signed_in_gh()
+    if gh:
         p = subprocess.run([gh, "pr", "create", "--repo", slug, "--base", base, "--head", branch, "--draft",
                             "--title", title, "--body", body.strip()], capture_output=True, text=True)
         if p.returncode == 0:
             url = p.stdout.strip().splitlines()[-1] if p.stdout.strip() else ""
             u.ok("Draft PR created.")
+            labelled = not label or prlabel.add(app, slug, url, label)
             if url:
-                try:
-                    browser.open_url(url, app.cfg.browser)
-                except browser.BrowserError as e:
-                    u.warn("%s, so the PR was not opened." % e)
-            return url
+                _show(app, url)
+            return url, labelled
         u.warn("gh could not create the PR (%s). Using the browser." % (p.stderr.strip().splitlines() or ["?"])[-1])
     url = "https://github.com/%s/compare/%s...%s?expand=1" % (slug, base, branch)
+    if label:
+        url += "&labels=" + quote(label)
     try:
         browser.open_url(url, app.cfg.browser)
         u.ok("Opened GitHub's new-PR page in %s. Mark it as a draft there if you like." % app.cfg.browser)
     except browser.BrowserError as e:
         u.warn("%s. Create the PR here: %s" % (e, url))
-    return url
+    if label:
+        u.warn("The %s label is filled in on that page. Check it is there before you create the PR." % label)
+    return url, True
 
 
 def sync(app):

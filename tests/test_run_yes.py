@@ -5,6 +5,7 @@ import unittest
 import test_commands as base
 from test_commands import PC, ident
 from deckhand import readonly
+from needsps import needs_powershell
 
 RUN = ("POST", "/api/v1/fleet/scripts/run/sync")
 OTHER = dict(PC, id=9, display_name="PC-0003", hostname="pc-0003", hardware_serial="SER999", status="online")
@@ -32,6 +33,7 @@ class RunYesTests(unittest.TestCase):
     def runs(self):
         return [b["host_id"] for p, b in self.posts() if p.endswith("/run/sync")]
 
+    @needs_powershell
     def test_read_only_file_runs_without_a_question_or_a_terminal(self):
         f = self.script("Get-DiskDiag.ps1", READ_ONLY)
         rc, _, err = self.deckhand("run", "PC-0001", f, "--yes")   # answers=None: no terminal
@@ -43,6 +45,7 @@ class RunYesTests(unittest.TestCase):
         log = next(self.logs.glob("run-PC-0001-*.txt")).read_text()
         self.assertIn("not asked: the script passed", log)
 
+    @needs_powershell
     def test_quiet_still_shows_the_card_and_the_skip(self):
         f = self.script("Get-DiskDiag.ps1", READ_ONLY)
         rc, _, err = self.deckhand("-q", "run", "PC-0001", f)
@@ -66,6 +69,7 @@ class RunYesTests(unittest.TestCase):
         self.assertIn("no comment in it says read-only", err)
         self.assertEqual(self.runs(), [])
 
+    @needs_powershell
     def test_read_only_needs_no_yes_and_no_terminal(self):
         f = self.script("Get-DiskDiag.ps1", READ_ONLY)
         for host, ids in (("PC-0001", [7]), ("PC-0001,PC-0003", [7, 9])):
@@ -103,6 +107,7 @@ class RunYesTests(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertEqual(self.runs(), [])
 
+    @needs_powershell
     def test_library_script_that_cannot_be_checked_asks(self):
         self.fake.routes[SCRIPTS3] = (200, {"scripts": [{"id": 11, "name": "Get-DiskDiag.ps1"}]})
         big = READ_ONLY + ("# padding\n" * 1100)
@@ -115,6 +120,7 @@ class RunYesTests(unittest.TestCase):
             self.assertEqual(self.runs(), [])
             self.assertEqual(self.deckhand("run", "PC-0001", "--saved", "Get-DiskDiag.ps1", "--yes")[0], 2)
 
+    @needs_powershell
     def test_several_hosts_each_log_records_the_skip(self):
         f = self.script("Get-DiskDiag.ps1", READ_ONLY)
         rc, _, err = self.deckhand("run", "PC-0001,PC-0003", f)
@@ -125,6 +131,7 @@ class RunYesTests(unittest.TestCase):
         for name in ("PC-0001", "PC-0003"):
             self.assertIn("not asked: the script passed", next(self.logs.glob("run-%s-*.txt" % name)).read_text())
 
+    @needs_powershell
     def test_library_script_is_downloaded_and_checked(self):
         self.fake.routes[SCRIPTS3] = (200, {"scripts": [{"id": 11, "name": "Get-DiskDiag.ps1"}, {"id": 12, "name": "fix.ps1"}]})
         self.fake.routes[("GET", "/api/v1/fleet/scripts/11?alt=media")] = (200, READ_ONLY)
@@ -146,6 +153,7 @@ class RunYesTests(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertEqual(self.posts()[-1][1], {"host_id": 7, "script_name": "Get-DiskDiag.ps1", "fleet_id": 3})
 
+    @needs_powershell
     def test_library_script_too_big_to_send_refuses_yes(self):
         big = READ_ONLY + ("# padding\n" * 1100)
         self.fake.routes[SCRIPTS3] = (200, {"scripts": [{"id": 11, "name": "Get-BigDiag.ps1"}]})
@@ -165,6 +173,7 @@ class RunYesTests(unittest.TestCase):
             self.assertEqual(self.posts(), [])
             self.assertEqual([r for r in self.fake.requests if r[0] == "DELETE"], [])
 
+    @needs_powershell
     def test_list_kind_column_uses_the_same_rule(self):
         (self.diag / "Get-DiskDiag.ps1").write_text(READ_ONLY)
         (self.diag / "Fix-Thing.ps1").write_text(CHANGES)
@@ -179,10 +188,12 @@ class ReadOnlyRuleTests(unittest.TestCase):
     def ro(self, text, kind="ps1"):
         return readonly.check(text, kind)
 
+    @needs_powershell
     def test_needs_the_comment(self):
         self.assertEqual(self.ro("Get-Service\n"), (False, ["no comment in it says read-only"]))
         self.assertTrue(self.ro("<#\n Read-only.\n#>\nGet-Service\n")[0])
 
+    @needs_powershell
     def test_words_in_comments_and_strings_do_not_count(self):
         text = "# read-only; never Remove-Item\nWrite-Output 'would Remove-Item and reg add'\n$s = @\"\nSet-Content x\n\"@\n"
         self.assertTrue(self.ro(text)[0], self.ro(text)[1])
@@ -200,6 +211,7 @@ class ReadOnlyRuleTests(unittest.TestCase):
             self.assertFalse(ok, code)
             self.assertTrue(any(why in w for w in why_), (code, why_))
 
+    @needs_powershell
     def test_harmless_powershell(self):
         text = ("# read-only\nSet-StrictMode -Version Latest\n$o = New-Object System.Collections.ArrayList\n"
                 "Start-Sleep 1\nGet-Process | Out-Null\nGet-Item x 2>$null\n"
@@ -218,6 +230,7 @@ class ReadOnlyRuleTests(unittest.TestCase):
                      "Invoke-CimMethod -ClassName Win32_OperatingSystem -MethodName GetX; Invoke-CimMethod -MethodName Reboot"):
             self.assertFalse(self.ro("# read-only\n" + code + "\n")[0], code)
 
+    @needs_powershell
     def test_powershell_that_stays_read_only(self):
         text = ("# read-only\n$sw = [Diagnostics.Stopwatch]::StartNew(); $sw.Stop()\n$row = @{ Start = 1; Name = 2 }\n"
                 "$sb = { Get-Service }\n& $sb\n$ds = & \"$env:SystemRoot\\System32\\dsregcmd.exe\" /status\n"

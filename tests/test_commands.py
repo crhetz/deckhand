@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from fakefleet import FakeFleet
+from needsps import needs_powershell
 
 from deckhand.commands import base as base_cmds
 from deckhand import browser, cli
@@ -438,6 +439,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertEqual(self.posts()[0][1]["script_name"], "fix.ps1")
 
+    @needs_powershell
     def test_run_list(self):
         self.diags()
         rc, out, err = self.deckhand("run", "--list")   # no host and no default fleet: the diag folder

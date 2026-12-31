@@ -345,6 +345,83 @@ class GitopsTests(unittest.TestCase):
         self.assertIn("platforms/w.ps1", files)  # the closed PR's work came along
         self.assertIn("platforms/more.ps1", files)
 
+    def patch_text(self):
+        return sorted((self.root / "logs").glob("push-*.patch"))[-1].read_text()
+
+    @unittest.skipUnless(POSIX, "needs a pty")
+    def test_push_checks_and_shows_commits_made_earlier(self):
+        git(self.repo, "switch", "-q", "-c", "deckhand/work")
+        (self.repo / "platforms" / "w.ps1").write_text("# asked by jdoe\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "work")
+        rc, out = self.run_cli(["push", "Work"], extra={"DECKHAND_PRIVATE_NAMES": "jdoe"})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("1 added line(s) name a person", out)
+        self.assertEqual(self.remote_branches(), ["main"])
+        rc, out = self.run_cli(["push", "Work"], answer="y")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("1 commit(s) already on this branch", out)
+        self.assertIn("platforms/w.ps1", out)
+        self.assertIn("+# asked by jdoe", self.patch_text())
+        # the next push shows only what GitHub does not have yet
+        git(self.repo, "switch", "-q", "deckhand/work")
+        (self.repo / "platforms" / "more.ps1").write_text("Write-Output more\n")
+        rc, out = self.run_cli(["push", "More"], answer="y")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("more.ps1", self.patch_text())
+        self.assertNotIn("w.ps1", self.patch_text())
+        self.assertNotIn("already on this branch", out)
+
+    def upstream(self, files):
+        """Someone else's commit on GitHub's main that the clone does not have yet."""
+        other = self.tmp / "other"
+        git(self.tmp, "clone", "-q", str(self.origin), str(other))
+        for rel, text in files.items():
+            (other / rel).write_text(text)
+        git(other, "add", "-A")
+        git(other, "commit", "-qm", "upstream")
+        git(other, "push", "-q", "origin", "main")
+
+    @unittest.skipUnless(POSIX, "needs a pty")
+    def test_push_from_an_old_main_checks_what_it_pushes(self):
+        self.upstream({"labels/new.yml": "- name: dup\n", "default.yml": "labels:\n  - path: ./labels/a.yml\n  - path: ./labels/new.yml\n"})
+        (self.repo / "labels" / "a.yml").write_text("- name: test-devices\n  description: test\n- name: dup\n")   # fine on the old main only
+        (self.repo / "untracked.yml").write_text("a: 1\n")
+        rc, out = self.run_cli(["push", "Mine"], answer="y")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("1 commit(s) behind", out)
+        self.assertIn("'dup' is defined twice", out)
+        self.assertEqual(self.remote_branches(), ["main"])
+        self.assertTrue((self.repo / "untracked.yml").is_file())
+        (self.repo / "labels" / "a.yml").write_text("- name: test-devices\n  description: mine\n")
+        rc, out = self.run_cli(["push", "Mine"], answer="y")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(git(self.repo, "stash", "list"), "")
+
+    @unittest.skipUnless(POSIX, "needs a pty")
+    def test_push_from_an_old_main_with_a_conflict_changes_nothing(self):
+        self.upstream({"fleets/pilot.yml": "name: Theirs\n"})
+        (self.repo / "fleets" / "pilot.yml").write_text("name: Mine\n")
+        (self.repo / "new.yml").write_text("a: 1\n")
+        before = git(self.repo, "rev-parse", "HEAD"), git(self.repo, "status", "--porcelain")
+        rc, out = self.run_cli(["push", "Mine"], answer="y")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("conflict with the latest main: fleets/pilot.yml", out)
+        self.assertEqual((git(self.repo, "rev-parse", "HEAD"), git(self.repo, "status", "--porcelain")), before)
+        self.assertEqual((self.repo / "fleets" / "pilot.yml").read_text(), "name: Mine\n")
+        self.assertEqual(git(self.repo, "stash", "list"), "")
+        self.assertEqual(len(git(self.repo, "worktree", "list").splitlines()), 1)
+
+    def test_push_from_a_main_with_its_own_commits_stops(self):
+        (self.repo / "one.yml").write_text("a: 1\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "on main")
+        rc, out = self.run_cli(["push", "Mine"])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("has commits that are not on GitHub", out)
+        self.assertIn("git switch -c", out)
+        self.assertEqual(self.remote_branches(), ["main"])
+
     def test_push_nothing(self):
         rc, out = self.run_cli(["push", "Nothing"])
         self.assertEqual(rc, 0, out)

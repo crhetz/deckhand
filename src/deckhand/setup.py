@@ -352,7 +352,8 @@ class Setup:
         t, out = self.team, []
         labels = [("fleet_url", "Fleet server %s"), ("default_fleet", "Default fleet %s"), ("browser", "Links open in %s"),
                   ("repo", "Gitops repo at %s"), ("branch_prefix", "Branches start with %s"),
-                  ("check_script", "Repo checks: %s"), ("lint_script", "PowerShell lint: %s")]
+                  ("check_script", "Repo checks: %s"), ("lint_script", "PowerShell lint: %s"),
+                  ("pr_label", "ship asks before adding the PR label %s")]
         for k, text in labels:
             if t.get(k):
                 out.append(text % t[k])

@@ -102,22 +102,27 @@ class AppWindow:
 
     def _read(self):
         buf = b""
-        while True:
-            try:
-                got = os.read(self._in, 65536)
-            except OSError:
-                got = b""
-            if not got:
-                self._ended = True
-                self._answers.put(None)
-                return
-            *whole, buf = (buf + got).split(b"\0")
-            for raw in whole:
-                self._answers.put(json.loads(raw))
+        try:
+            while True:
+                try:
+                    got = os.read(self._in, 65536)
+                except OSError:
+                    got = b""
+                if not got:
+                    return
+                *whole, buf = (buf + got).split(b"\0")
+                for raw in whole:
+                    try:
+                        self._answers.put(json.loads(raw))
+                    except ValueError:
+                        return
+        finally:
+            self._ended = True
+            self._answers.put(None)
 
     def call(self, method, **params):
         with self._lock:
-            if self._ended:
+            if self._ended or self._out is None:
                 raise AppWindowError("the browser closed")
             self._n += 1
             try:
@@ -155,13 +160,23 @@ class AppWindow:
     def close(self):
         """Ends the browser this object started, and nothing else."""
         try:
-            self.call("Browser.close")
-        except AppWindowError:
-            pass
-        try:
-            self.proc.wait(5)
-        except subprocess.TimeoutExpired:
-            self.proc.terminate()
+            try:
+                self.call("Browser.close")
+            except AppWindowError:
+                pass
+            try:
+                self.proc.wait(5)
+            except subprocess.TimeoutExpired:
+                self.proc.terminate()
+        finally:
+            for attr in ("_out", "_in"):
+                fd = getattr(self, attr, None)
+                if fd is not None:
+                    setattr(self, attr, None)
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
 
 
 def open_window(base, link, browser, folder, size, extra=()):
@@ -169,6 +184,7 @@ def open_window(base, link, browser, folder, size, extra=()):
     cmd = [program(browser)]
     _profile(folder)
     w = AppWindow(cmd + ["--user-data-dir=%s" % folder, "--remote-debugging-pipe", "--no-first-run", "--no-default-browser-check", "--disable-sync",
+                         "--disable-component-update", "--disable-background-networking",   # keep this loopback-only profile from downloading hundreds of MB of Edge components
                          "--disable-features=msImplicitSignin",   # Edge would add the computer's work account by itself
                          "--no-startup-window", "--window-size=%d,%d" % tuple(size), *extra])
     try:

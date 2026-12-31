@@ -49,7 +49,7 @@
 
 - Anything that changes a PC (run, install, cancel, move) first shows a card (the hosts, what will happen, what it runs as) and asks one `[y/N]`. Only `y` or `yes` goes ahead; Enter is no. The card shows even with `-q`. With no terminal to ask in, it refuses.
 - `--dry-run` shows that card and stops: it asks nothing and sends nothing, so it also works from a script.
-- A script that passes the read-only check (`deckhand lint` shows that check and every reason) runs right after the card, without the `[y/N]` and without a terminal. The card's Kind line says which it is and the run's log and the audit log say whether it asked. Every other script asks, and no option skips that: `run --yes` only insists, so it stops when the script is not read-only. Install, cancel and move always ask and have no `--yes`.
+- A script that passes the read-only check (`deckhand lint` shows that check and every reason) runs right after the card, without the `[y/N]` and without a terminal. The card's Kind line says which it is and the run's log and the audit log say whether it asked. Every other script asks, and so does every `.ps1` on a computer without PowerShell, because the check needs PowerShell to read it (on a Mac: `brew install powershell`). No option skips that: `run --yes` only insists, so it stops when the script is not read-only. Install, cancel and move always ask and have no `--yes`.
 - Every change is also one line per PC in the audit log, `changes-YYYYMM.jsonl` in the log folder: when, who, PC, action, target, result, and whether it asked (`deckhand logs --changes`).
 - One command reaches at most 50 hosts. For more, use Fleet's own batch tools.
 - Every run, install and move is saved to the log folder (`deckhand logs`).
@@ -150,6 +150,7 @@ The token goes into Keychain on a Mac or Credential Manager on Windows. It's nev
 | `branch_prefix` | `deckhand/` | Branches made by `ship` and `push` |
 | `check_script` | none | Repo-relative Python check that `preflight` and `check` run (e.g. `ci/check.py`) |
 | `lint_script` | none | Repo-relative PowerShell lint script; without it the bundled lint runs |
+| `pr_label`, `pr_label_script` | none | A PR label your repo asks for on some changes, and the repo's own Python script that says when. Set both or neither; see "PR label" below |
 | `fleetctl` | none | A fleetctl to use as-is (for PCs that can't download from GitHub); without it pre-flight downloads the one matching your server |
 | `private_names` | none | Comma-separated names and handles that must not land in the repo (`ship`/`push` text check), e.g. `jdoe, Doe` |
 | `tidy_layout` | none | Comma-separated folders of your own at the top of the root that `tidy` should count as part of the layout |
@@ -221,11 +222,15 @@ deckhand push "Title"    # the changes already in your clone
 1. Checks the PR title and body (see "Text check" below), then gets a fresh main.
 2. Applies the staging folder.
 3. Runs pre-flight: YAML, path refs, label lengths, secrets, your `check_script` or PowerShell lint, and `fleetctl gitops --dry-run`. fleetctl matches the server version and is checksum-verified. If the dry run fails only because one software package could not be downloaded from the vendor's server (EOF, timeout, connection reset, 5xx), and your change doesn't mention that package, pre-flight says "Upstream download failed, not your change", names the package and URL, tries the URL once more, and asks `[y/N]` to go on. Yes marks the dry run SKIPPED (never passed) and adds a note to the PR body; the PR's own dry-run check still runs. Any other error, an HTTP 404, or a package your change touches still stops the ship.
-4. Text check on every line the change adds, then one review card and `[y/N]`.
+4. Text check on every line the change adds, then one review card and `[y/N]`. If the change needs your repo's PR label, the card first asks whether to add it.
 5. Creates the branch, commits, pushes and opens a draft PR. It uses `gh` if it's signed in; otherwise it opens GitHub's new-PR page in your browser.
 6. Goes back to main and lists what else is ready.
 
+`push` checks and shows everything it will push, also commits you made earlier on the branch; the card counts them. On a main that is behind GitHub it gets the latest main first and puts your changes on top. If they conflict it names the files and changes nothing. If main has commits of its own it stops and says how to put them on a branch.
+
 **Text check.** A gitops repo is shared work, so the PR text and the comments in it should say what changed and why, not who asked or where it was talked about. `ship` and `push` look for the names in your `private_names` setting (a name of 3 characters or fewer matches only as written; longer ones ignore case; host names, `DOMAIN\user`, `$variables` and hyphenated labels like `jdoe-test` don't count) and for AI-chat context: chat links (claude.ai, chatgpt.com), session ids, "as we discussed", "in this thread", and AI assistant names. A hit in the PR title or body stops before anything changes, with the line to reword. A hit in an added line is listed with file and line number and asks `Ship these lines anyway? [y/N]`; without a terminal it stops. Only added lines are checked, so old text never blocks a ship. Text inside base64 blobs is not decoded. Set the names once, e.g. `export DECKHAND_PRIVATE_NAMES="jdoe, Doe"` or `"private_names"` in your config file.
+
+**PR label.** If your repo has a check that fails a PR touching certain files until the PR has a label, set `pr_label` to the label (e.g. `production`) and `pr_label_script` to the script behind that check (e.g. `ci/check_production.py`). `ship` and `push` run it as `python <script> --base origin/main` on the change as it would be committed. Exit 0 means no label is needed. Any other exit with a `RESULT:` line that names the label means it is: the card lists the script's `ERROR:` lines and asks `Add the production label to the PR? [y/N]`. No opens the PR without the label, so its check fails until someone adds it. Any other answer from the script, or none within 2 minutes, stops before anything is committed. If the label can't be added, the PR is still there, the error says how to add it by hand, and the exit code is 1.
 
 It never pushes to main and never merges. If a step fails, the clone is left clean: the applied changes go to `git stash` rather than being deleted.
 
